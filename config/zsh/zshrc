@@ -18,6 +18,7 @@ export PATH="${HOME}/.dotfiles/bin:${PATH}"
 
 [ -f ~/.dotfiles/config/zsh/alias ] && source ~/.dotfiles/config/zsh/alias
 [ -f ~/.dotfiles/config/zsh/functions ] && source ~/.dotfiles/config/zsh/functions
+[ -f ~/.dotfiles/lib/cheatsheet.sh ] && source ~/.dotfiles/lib/cheatsheet.sh
 
 # machine-local overrides/extras
 [ -f ~/.config/zsh/zshrc.local ] && source ~/.config/zsh/zshrc.local
@@ -114,8 +115,8 @@ ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE="fg=#737272"
 
 # history setup
 HISTFILE=${HOME}/.zsh_history
-SAVEHIST=1000
-HISTSIZE=2000
+SAVEHIST=50000
+HISTSIZE=50000
 
 setopt share_history
 setopt hist_expire_dups_first
@@ -134,6 +135,8 @@ bindkey "^[[B" history-search-forward
 
 # keybinding for tmux
 bindkey "^u" backward-kill-line
+
+bindkey ' ' magic-space
 
 launcher-widget() {
 	local cmd

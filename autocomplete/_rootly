@@ -1,0 +1,107 @@
+#compdef rootly
+
+_rootly_members() {
+  local config_file="${ROOTLY_CONFIG_FILE:-$HOME/.config/rootly/rootly.yaml}"
+  [[ -f "$config_file" ]] || return 1
+  command -v yq >/dev/null 2>&1 || return 1
+  local -a nicknames
+  nicknames=(${(f)"$(yq eval '.team_members | keys | .[]' "$config_file" 2>/dev/null)"})
+  (( ${#nicknames} )) && _describe -t members 'nickname' nicknames
+}
+
+# Filters shared by list and open.
+_rootly_filter_specs() {
+  reply=(
+    '--type[resource to show]:type:(alerts incidents)'
+    '--urgency[alerts only: filter by urgency]:urgency:(high medium low)'
+    '--mine[incidents created by you]'
+    '*--member[incidents created by a configured nickname]:nickname:_rootly_members'
+    '*--team-id[incidents only: filter by Rootly team ID]:team id'
+    '*'{--service,--service-id}'[filter by Rootly service]:service'
+    '*--status[filter by status]:status:(active all triggered acknowledged in_triage started mitigated resolved closed cancelled scheduled)'
+    '*--severity[incidents only: filter by severity slug]:severity'
+  )
+}
+
+_rootly() {
+  local curcontext="$curcontext" state line
+  local -a reply
+  typeset -A opt_args
+
+  _arguments -C \
+    '(-h --help)'{-h,--help}'[show help]' \
+    '--version[print script version]' \
+    '1: :->command' \
+    '*:: :->args'
+
+  case $state in
+    command)
+      local -a commands=(
+        'list:show the alert/incident dashboard'
+        'oncall:show who is on call now'
+        'ack:acknowledge alerts'
+        'analyze:analyze alerts with AI'
+        'open:open an alert/incident in your browser'
+        'members:list configured members or look up Rootly user IDs'
+      )
+      _describe -t commands 'rootly command' commands
+      ;;
+    args)
+      case ${line[1]} in
+        list)
+          _rootly_filter_specs
+          _arguments \
+            "${reply[@]}" \
+            '--since[start of creation range]:ISO8601 timestamp' \
+            '--until[end of creation range]:ISO8601 timestamp' \
+            '--summary-only[show only the banner counts]' \
+            '--watch[continuously refresh the dashboard]:seconds' \
+            '(-h --help)'{-h,--help}'[show help]' \
+            '(--dashboard)'{--plain,--script,--tsv}'[emit tab-separated values only]' \
+            '(--plain --script --tsv)--dashboard[force the full dashboard]'
+          ;;
+        oncall)
+          _arguments \
+            '*--schedule-id[filter by schedule ID]:schedule id' \
+            '*--team-id[filter by Rootly team ID]:team id' \
+            '--raw[print the raw API response JSON]' \
+            '(-h --help)'{-h,--help}'[show help]' \
+            '(--dashboard)'{--plain,--script,--tsv}'[emit tab-separated values only]' \
+            '(--plain --script --tsv)--dashboard[force the full dashboard]'
+          ;;
+        ack)
+          _arguments \
+            '*'{--service,--service-id}'[filter by Rootly service]:service' \
+            '(-h --help)'{-h,--help}'[show help]' \
+            '*:alert short id'
+          ;;
+        analyze)
+          _arguments \
+            '--all[analyze every alert matching the filters together]' \
+            '--max[cap on alerts per run]:number' \
+            '*--status[filter by status]:status:(active all triggered acknowledged resolved)' \
+            '*--urgency[filter by urgency]:urgency:(high medium low)' \
+            '*'{--service,--service-id}'[filter by Rootly service]:service' \
+            '--ai-command[command that reads the prompt on stdin]:command:_command_names -e' \
+            '--raw[print the AI Markdown unrendered]' \
+            '--print-prompt[print the prompt instead of calling the AI]' \
+            '(-h --help)'{-h,--help}'[show help]' \
+            '*:alert short id'
+          ;;
+        open)
+          _rootly_filter_specs
+          _arguments \
+            "${reply[@]}" \
+            '(-h --help)'{-h,--help}'[show help]'
+          ;;
+        members)
+          _arguments \
+            '--find[look up Rootly users by name or email]:name or email' \
+            '(-h --help)'{-h,--help}'[show help]'
+          ;;
+      esac
+      ;;
+  esac
+}
+
+_rootly "$@"

@@ -1,0 +1,26 @@
+# Copy to ~/.config/rootly/rootly.yaml and fill in your own values.
+# Every field can also be set with an ROOTLY_* environment variable
+# (see `rootly --help`).
+
+api_token: your-rootly-api-token
+api_url: https://api.rootly.com
+page_size: 100
+title_width: 68
+
+# Nickname used by --mine.
+me_nickname: me
+
+# nickname -> numeric Rootly user ID (used by --mine / --member, which filter
+# on the incident creator; Rootly incidents have no assignee).
+team_members:
+  me: 12345
+  bilbo: 23456
+
+# Default team IDs for `list`/`open`/`oncall` when --team-id isn't passed.
+team_ids: []
+# Default schedule IDs for `oncall`.
+schedule_ids: []
+
+# Command used by `rootly analyze`. It must read the prompt on stdin and print
+# the answer. Default: aifx agent run claude -- -p
+# ai_command: aifx agent run claude -- -p

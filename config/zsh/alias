@@ -2,6 +2,7 @@
 alias reload!='. ~/.zshrc'
 alias ji="${HOME}/.dotfiles/bin/jira"
 alias pd="${HOME}/.dotfiles/bin/pagerduty"
+alias rl="${HOME}/.dotfiles/bin/rootly"
 alias gl="${HOME}/.dotfiles/bin/git-log"
 alias dotup="(cd ${HOME}/.dotfiles && git pull && ./install.sh)"
 
@@ -56,3 +57,10 @@ alias xd='tmux detach'
 
 # kitten
 command -v kitten >/dev/null 2>&1 && alias goto='kitten ssh'
+
+# todo
+alias today='/Users/nanda.vadivelu/.dotfiles/bin/todo today | mdcat --columns 150'
+alias review='/Users/nanda.vadivelu/.dotfiles/bin/todo review | mdcat --columns 150'
+alias inprogress='/Users/nanda.vadivelu/.dotfiles/bin/todo inprogress | mdcat --columns 150'
+alias todo='/Users/nanda.vadivelu/.dotfiles/bin/todo | mdcat --columns 150'
+

@@ -6,16 +6,41 @@ rtmux() {
   esac
 }
 
-today() {
-  grep -r -E "\[ \].*#today" ${VAULT_BASE:-"~/vault"} | awk -F '\\[ \\]' '{print "-" $2}' | awk '{NF--; print}' | mdcat --columns 150
-}
-
-todo() {
-  grep --color -r '^\- \[ ]' ${VAULT_BASE:-"~/vault"} | grep "Daily Notes" | awk -F '\\[ \\]' '{print "-" $2}' | mdcat --columns 150
-}
-
 e() {
   local file
   file=$(fd --type f --hidden --exclude .git | fzf --query="$1" --select-1 --exit-0 --preview 'bat --style=numbers --color=always --line-range :50 {} 2>/dev/null || cat {}')
   [[ -n "$file" ]] && ${EDITOR:-vim} "$file"
 }
+
+# Replace all occurrences of $1 with $2 in the previous command, print, and run
+r() {
+    local cmd
+    cmd=$(fc -ln -1 | sed -e 's/^[[:space:]]*//' -e "s|$1|$2|g")
+    print -P "%F{#cba6f7}-❯ $cmd%f"
+    print -s "$cmd"
+    eval "$cmd"
+}
+
+# Interactive find-and-replace on the current command line
+inline-replace() {
+    local find_str replace_str
+    # Temporarily disable autosuggestions while reading input
+    (( $+functions[_zsh_autosuggest_disable] )) && _zsh_autosuggest_disable
+
+    zle -I
+    printf "\033[38;2;203;166;247mReplace:\033[0m " >/dev/tty
+    read -r find_str </dev/tty
+    if [[ -n "$find_str" ]]; then
+        printf "\033[38;2;203;166;247mWith:\033[0m " >/dev/tty
+        read -r replace_str </dev/tty
+        BUFFER="${BUFFER//${find_str}/${replace_str}}"
+        CURSOR=${#BUFFER}
+    fi
+
+    (( $+functions[_zsh_autosuggest_enable] )) && _zsh_autosuggest_enable
+    zle redisplay
+}
+zle -N inline-replace
+bindkey '^[r' inline-replace
+bindkey '®' inline-replace
+

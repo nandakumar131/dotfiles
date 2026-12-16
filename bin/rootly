@@ -1,0 +1,1473 @@
+#!/usr/bin/env bash
+
+set -u
+
+SCRIPT_VERSION="0.1"
+PROGRAM_NAME=${0##*/}
+
+# Config lives in a YAML file (see config/rootly/rootly.yaml.example),
+# default ~/.config/rootly/rootly.yaml. Environment variables of the same
+# name override it.
+ROOTLY_CONFIG_FILE="${ROOTLY_CONFIG_FILE:-$HOME/.config/rootly/rootly.yaml}"
+
+ROOTLY_API_TOKEN="${ROOTLY_API_TOKEN:-}"
+ROOTLY_API_URL="${ROOTLY_API_URL:-}"
+ROOTLY_PAGE_SIZE="${ROOTLY_PAGE_SIZE:-}"
+ROOTLY_TITLE_WIDTH="${ROOTLY_TITLE_WIDTH:-}"
+ROOTLY_ME_NICKNAME="${ROOTLY_ME_NICKNAME:-}"
+ROOTLY_TEAM_IDS="${ROOTLY_TEAM_IDS:-}"
+ROOTLY_SCHEDULE_IDS="${ROOTLY_SCHEDULE_IDS:-}"
+ROOTLY_DEFAULT_TYPE="${ROOTLY_DEFAULT_TYPE:-}"
+ROOTLY_AI_COMMAND="${ROOTLY_AI_COMMAND:-}"
+
+# "nickname=ROOTLY_USER_ID" (numeric). Filled from the YAML team_members map.
+ROOTLY_TEAM_MEMBERS=()
+
+load_config() {
+  local key value
+
+  if [[ -f "$ROOTLY_CONFIG_FILE" ]]; then
+    ROOTLY_API_TOKEN="${ROOTLY_API_TOKEN:-$(yq eval '.api_token // ""' "$ROOTLY_CONFIG_FILE")}"
+    ROOTLY_API_URL="${ROOTLY_API_URL:-$(yq eval '.api_url // ""' "$ROOTLY_CONFIG_FILE")}"
+    ROOTLY_PAGE_SIZE="${ROOTLY_PAGE_SIZE:-$(yq eval '.page_size // ""' "$ROOTLY_CONFIG_FILE")}"
+    ROOTLY_TITLE_WIDTH="${ROOTLY_TITLE_WIDTH:-$(yq eval '.title_width // ""' "$ROOTLY_CONFIG_FILE")}"
+    ROOTLY_ME_NICKNAME="${ROOTLY_ME_NICKNAME:-$(yq eval '.me_nickname // ""' "$ROOTLY_CONFIG_FILE")}"
+    ROOTLY_TEAM_IDS="${ROOTLY_TEAM_IDS:-$(yq eval '.team_ids // [] | join(",")' "$ROOTLY_CONFIG_FILE")}"
+    ROOTLY_SCHEDULE_IDS="${ROOTLY_SCHEDULE_IDS:-$(yq eval '.schedule_ids // [] | join(",")' "$ROOTLY_CONFIG_FILE")}"
+    ROOTLY_DEFAULT_TYPE="${ROOTLY_DEFAULT_TYPE:-$(yq eval '.default_type // ""' "$ROOTLY_CONFIG_FILE")}"
+    ROOTLY_AI_COMMAND="${ROOTLY_AI_COMMAND:-$(yq eval '.ai_command // ""' "$ROOTLY_CONFIG_FILE")}"
+
+    while IFS= read -r key; do
+      [[ -n "$key" ]] || continue
+      value=$(yq eval ".team_members.\"${key}\"" "$ROOTLY_CONFIG_FILE")
+      ROOTLY_TEAM_MEMBERS+=("${key}=${value}")
+    done < <(yq eval '.team_members | keys | .[]' "$ROOTLY_CONFIG_FILE" 2>/dev/null)
+  fi
+
+  ROOTLY_API_URL="${ROOTLY_API_URL:-https://api.rootly.com}"
+  ROOTLY_PAGE_SIZE="${ROOTLY_PAGE_SIZE:-100}"
+  ROOTLY_TITLE_WIDTH="${ROOTLY_TITLE_WIDTH:-68}"
+  ROOTLY_ME_NICKNAME="${ROOTLY_ME_NICKNAME:-me}"
+  ROOTLY_DEFAULT_TYPE="${ROOTLY_DEFAULT_TYPE:-alerts}"
+  ROOTLY_AI_COMMAND="${ROOTLY_AI_COMMAND:-aifx agent run claude -- -p}"
+}
+
+USE_COLOR=0
+if [[ -z "${NO_COLOR:-}" && ( -t 1 || "${FORCE_COLOR:-0}" == "1" ) ]]; then
+  USE_COLOR=1
+fi
+
+usage() {
+  cat <<USAGE
+Usage:
+  $PROGRAM_NAME <command> [options]
+
+Commands:
+  list       Show the alert/incident dashboard (default: active alerts)
+  oncall     Show who is on call now (best effort, see --help)
+  ack        Acknowledge alerts (by short ID, or interactive picker)
+  analyze    Analyze alerts with AI (summary, likely cause, next steps)
+  open       Open an alert/incident in your browser (interactive picker)
+  members    List configured members, or look up Rootly user IDs (--find)
+
+Run '$PROGRAM_NAME <command> --help' for command-specific options.
+
+Global:
+  --version            Print script version and exit
+  -h, --help           Show this help
+
+Config file (default: ~/.config/rootly/rootly.yaml):
+  api_token, api_url, page_size, title_width, me_nickname, team_members,
+  team_ids, schedule_ids, default_type, ai_command -- see config/rootly/rootly.yaml.example
+
+Environment (overrides the config file):
+  ROOTLY_CONFIG_FILE, ROOTLY_API_TOKEN, ROOTLY_API_URL, ROOTLY_PAGE_SIZE,
+  ROOTLY_TITLE_WIDTH, ROOTLY_ME_NICKNAME, ROOTLY_TEAM_IDS,
+  ROOTLY_SCHEDULE_IDS, ROOTLY_DEFAULT_TYPE, ROOTLY_AI_COMMAND, NO_COLOR, FORCE_COLOR
+
+Type: alerts (default, set default_type to change) or incidents; use
+--type to override. Alerts support --status, --urgency and --service.
+
+Note: Rootly incidents have no assignee. --mine/--member filter on the
+incident's creator (Rootly 'user_id'); use --team-id/--service for ownership.
+USAGE
+}
+
+usage_list() {
+  cat <<USAGE
+Usage:
+  $PROGRAM_NAME list [--type alerts|incidents] [--urgency URGENCY] [--mine | --member NICKNAME] [--team-id ID] [--service NAME_OR_ID]
+              [--status STATUS] [--severity SEV]
+              [--since ISO8601] [--until ISO8601]
+              [--summary-only] [--watch SECONDS] [--plain | --dashboard]
+
+Filters:
+  --type TYPE          alerts or incidents (default: default_type, else alerts)
+  --mine               Incidents created by ROOTLY_ME_NICKNAME
+  --member NICKNAME    Incidents created by a configured nickname (repeat/commas)
+  --team-id ID         Rootly team ID (repeat/commas). Default: team_ids from config
+  --service ID         Rootly service ID (repeat/commas)
+  --status STATUS      active (default). Alerts: triggered, acknowledged, resolved.
+                       Incidents: in_triage, started, mitigated, resolved, closed,
+                       cancelled, scheduled. Or: all
+  --urgency URGENCY    Alerts only: high, medium or low (repeat/commas)
+  --severity SEV       Rootly severity slug, e.g. sev0, sev1 (repeat/commas)
+  --since / --until    Created-at range (ISO-8601)
+
+Display:
+  --summary-only       Hide the detailed incident table
+  --watch SECONDS      Refresh continuously
+  --plain, --tsv       TSV rows only (default when piped)
+  --dashboard          Force dashboard when piped
+
+Plain TSV fields:
+  id, status, severity (incidents) or urgency (alerts), age,
+  assignee (alerts) or services (incidents), title
+USAGE
+}
+
+usage_oncall() {
+  cat <<USAGE
+Usage:
+  $PROGRAM_NAME oncall [--schedule-id ID] [--team-id ID] [--plain | --dashboard]
+
+Calls GET /v1/oncalls. The filter and attribute names for this endpoint are
+not covered by Rootly's public docs index, so this command is best effort:
+run with --raw to dump the JSON and adjust the jq in print_oncalls if needed.
+
+  --schedule-id ID     Repeat/commas. Default: schedule_ids from config
+  --team-id ID         Repeat/commas. Default: team_ids from config
+  --raw                Print the API response JSON and exit
+USAGE
+}
+
+usage_open() {
+  cat <<USAGE
+Usage:
+  $PROGRAM_NAME open [--type alerts|incidents] [--urgency URGENCY] [--mine | --member NICKNAME] [--team-id ID] [--service ID]
+              [--status STATUS] [--severity SEV]
+
+Interactive picker (gum or fzf) over matching incidents; opens the selected
+incident in your browser. Filters are the same as for 'list'.
+USAGE
+}
+
+usage_ack() {
+  cat <<USAGE
+Usage:
+  $PROGRAM_NAME ack [SHORT_ID...] [--service ID]
+
+Acknowledges Rootly alerts. With one or more SHORT_ID (the id shown in
+'list', e.g. nKYlt8; repeat or use commas), acknowledges them directly. With
+none, shows an interactive picker (gum or fzf, tab to multi-select) of
+triggered alerts.
+USAGE
+}
+
+usage_analyze() {
+  cat <<USAGE
+Usage:
+  $PROGRAM_NAME analyze [SHORT_ID...] [--all] [--max N] [--status STATUS]
+                 [--urgency URGENCY] [--service ID]
+                 [--ai-command CMD] [--print-prompt]
+
+Collects each alert's details and event timeline from Rootly, sends them to
+an AI command, and prints its analysis: summary, likely cause, next steps
+and, for several alerts, which to handle first.
+
+  SHORT_ID...          Alerts to analyze (repeat or commas), e.g. nKYlt8.
+                       With none, shows an interactive picker (tab to
+                       multi-select) over active alerts.
+  --all                Analyze every alert matching the filters together
+  --max N              Cap on alerts per run (default 10)
+  --status/--urgency/--service
+                       Same filters as 'list' (picker and --all only)
+  --ai-command CMD     Command that reads the prompt on stdin and prints the
+                       answer. Default: ai_command in the config, else
+                       'aifx agent run claude -- -p'
+  --raw                Print the AI's Markdown unrendered. Output is also
+                       unrendered when piped or without gum/glow.
+  --print-prompt       Print the prompt instead of calling the AI, to see
+                       exactly what would be sent
+
+Privacy: alert summaries, labels, event timelines and the original alert
+payload are sent to the AI command. Review with --print-prompt first.
+USAGE
+}
+
+usage_members() {
+  cat <<USAGE
+Usage:
+  $PROGRAM_NAME members [--find NAME_OR_EMAIL]
+
+Without options, prints configured nickname -> Rootly user ID mappings.
+With --find, searches Rootly users and prints ID, name and email so you can
+copy the ID into team_members in the config file.
+USAGE
+}
+
+fail() {
+  if (( USE_COLOR == 1 )); then
+    printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2
+  else
+    printf 'ERROR: %s\n' "$*" >&2
+  fi
+  exit 1
+}
+
+require_command() {
+  command -v "$1" >/dev/null 2>&1 || fail "Required command not found: $1"
+}
+
+use_gum() {
+  (( USE_COLOR == 1 )) && command -v gum >/dev/null 2>&1
+}
+
+open_url() {
+  local url=$1
+  if command -v open >/dev/null 2>&1; then
+    open "$url"
+  elif command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$url"
+  else
+    printf '%s\n' "$url"
+  fi
+}
+
+run_with_spinner() {
+  local title=$1
+  shift
+
+  if (( USE_COLOR == 1 )) && command -v gum >/dev/null 2>&1; then
+    "$@" &
+    local pid=$!
+    gum spin --spinner dot --title "$title" -- bash -c "while kill -0 $pid 2>/dev/null; do sleep 0.2; done"
+    wait "$pid"
+    return $?
+  fi
+
+  "$@"
+}
+
+repeat_text() {
+  local text=$1 count=$2 result=''
+  while (( count > 0 )); do
+    result+="$text"
+    count=$((count - 1))
+  done
+  printf '%s' "$result"
+}
+
+render_tsv_table() {
+  local title=$1
+  local theme=$2
+
+  awk -F '\t' -v title="$title" -v theme="$theme" -v use_color="$USE_COLOR" '
+    function repeat_char(char, count, result, i) {
+      result = ""
+      for (i = 0; i < count; i++) result = result char
+      return result
+    }
+    function paint(code, text) {
+      if (!use_color) return text
+      return sprintf("\033[%sm%s\033[0m", code, text)
+    }
+    function status_color(text, l) {
+      l = tolower(text)
+      if (l == "in_triage" || l == "started" || l == "triggered") return "1;91"
+      if (l == "mitigated" || l == "acknowledged") return "1;93"
+      if (l == "resolved" || l == "closed") return "1;92"
+      return "1;95"
+    }
+    function sev_color(text, l) {
+      l = tolower(text)
+      if (l ~ /(sev0|sev1|critical)/) return "1;91"
+      if (l == "high") return "1;91"
+      if (l ~ /(sev2)/) return "1;93"
+      if (l ~ /(sev3|sev4|medium|low)/) return "1;96"
+      return "1;97"
+    }
+    function styled_cell(row, col, raw, padded, heading) {
+      padded = sprintf("%-*s", widths[col], raw)
+      heading = data[1, col]
+      if (row == 1) return paint("1;97", padded)
+
+      if (theme == "incidents") {
+        if (heading == "ID") return paint("1;94", padded)
+        if (heading == "STATUS") return paint(status_color(raw), padded)
+        if (heading == "SEVERITY" || heading == "URGENCY") return paint(sev_color(raw), padded)
+        if (heading == "AGE") return paint("2;37", padded)
+        if (heading == "SERVICES" || heading == "ASSIGNEE") return paint("1;96", padded)
+      }
+      if (theme == "status" && heading == "STATUS") return paint(status_color(raw), padded)
+      if (theme == "severity" && (heading == "SEVERITY" || heading == "URGENCY")) return paint(sev_color(raw), padded)
+      if (theme == "service" && (heading == "SERVICE" || heading == "SERVICES" || heading == "ASSIGNEE")) return paint("1;94", padded)
+      if (theme == "members" && (heading == "NICKNAME" || heading == "NAME")) return paint("1;96", padded)
+      if (theme == "oncall") {
+        if (heading == "LEVEL") return paint("1;97", padded)
+        if (heading == "ESCALATION POLICY") return paint("1;94", padded)
+        if (heading == "USER") return paint("1;96", padded)
+        if (heading == "SCHEDULE") return paint("1;94", padded)
+        if (heading == "START" || heading == "END") return paint("2;37", padded)
+      }
+      return padded
+    }
+    function print_border(left, middle, right, i, line) {
+      line = left
+      for (i = 1; i <= columns; i++) {
+        line = line repeat_char("─", widths[i] + 2)
+        line = line (i < columns ? middle : right)
+      }
+      print paint("36", line)
+    }
+    {
+      rows = NR
+      if (NF > columns) columns = NF
+      for (i = 1; i <= NF; i++) {
+        gsub(/\r/, "", $i)
+        data[NR, i] = $i
+        if (length($i) > widths[i]) widths[i] = length($i)
+      }
+    }
+    END {
+      if (rows == 0) exit
+      print ""
+      print paint("1;96", title)
+      print_border("┌", "┬", "┐")
+      for (row = 1; row <= rows; row++) {
+        if (use_color) printf "\033[36m│\033[0m"; else printf "│"
+        for (col = 1; col <= columns; col++) {
+          raw = ((row SUBSEP col) in data ? data[row, col] : "")
+          printf " %s ", styled_cell(row, col, raw)
+          if (use_color) printf "\033[36m│\033[0m"; else printf "│"
+        }
+        printf "\n"
+        if (row == 1 && rows > 1) print_border("├", "┼", "┤")
+      }
+      print_border("└", "┴", "┘")
+    }
+  '
+}
+
+print_banner() {
+  local title=$1 metadata=$2
+  local line
+
+  if use_gum; then
+    gum style --border rounded --border-foreground 51 --padding '0 2' \
+      "$(gum style --bold --foreground 231 "$title")" \
+      "$(gum style --faint "$metadata")"
+    return
+  fi
+
+  line=$(repeat_text '─' 76)
+  if (( USE_COLOR == 1 )); then
+    printf '\033[36m╭%s╮\033[0m\n' "$line"
+    printf '\033[36m│\033[0m \033[1;97m%-74s\033[0m \033[36m│\033[0m\n' "$title"
+    printf '\033[36m│\033[0m \033[2;37m%-74s\033[0m \033[36m│\033[0m\n' "$metadata"
+    printf '\033[36m╰%s╯\033[0m\n' "$line"
+  else
+    printf '╭%s╮\n' "$line"
+    printf '│ %-74s │\n' "$title"
+    printf '│ %-74s │\n' "$metadata"
+    printf '╰%s╯\n' "$line"
+  fi
+}
+
+print_message_box() {
+  local message=$1
+  local width=${#message}
+  local line
+
+  if use_gum; then
+    printf '\n'
+    gum style --border rounded --border-foreground 51 --padding '0 2' --foreground 221 "$message"
+    return
+  fi
+
+  (( width < 36 )) && width=36
+  line=$(repeat_text '─' "$((width + 2))")
+  if (( USE_COLOR == 1 )); then
+    printf '\n\033[36m┌%s┐\033[0m\n' "$line"
+    printf '\033[36m│\033[0m \033[1;93m%-*s\033[0m \033[36m│\033[0m\n' "$width" "$message"
+    printf '\033[36m└%s┘\033[0m\n' "$line"
+  else
+    printf '\n┌%s┐\n' "$line"
+    printf '│ %-*s │\n' "$width" "$message"
+    printf '└%s┘\n' "$line"
+  fi
+}
+
+# ---- members ---------------------------------------------------------------
+
+member_user_id() {
+  local wanted=$1 entry nickname user_id
+  for entry in "${ROOTLY_TEAM_MEMBERS[@]-}"; do
+    [[ -n "$entry" ]] || continue
+    nickname=${entry%%=*}
+    user_id=${entry#*=}
+    if [[ "$nickname" == "$wanted" ]]; then
+      [[ -n "$user_id" && "$user_id" != "$entry" ]] || \
+        fail "Invalid team_members entry for nickname: $nickname"
+      printf '%s' "$user_id"
+      return 0
+    fi
+  done
+  return 1
+}
+
+list_members() {
+  local entry
+  {
+    printf 'NICKNAME\tROOTLY_USER_ID\n'
+    for entry in "${ROOTLY_TEAM_MEMBERS[@]-}"; do
+      [[ -n "$entry" ]] || continue
+      printf '%s\t%s\n' "${entry%%=*}" "${entry#*=}"
+    done
+  } | render_tsv_table 'CONFIGURED TEAM MEMBERS' 'members'
+}
+
+# ---- argument helpers (Bash 3.2 friendly; globals) -------------------------
+
+append_unique() {
+  local array_name=$1 value=$2 current
+  [[ -n "$value" ]] || fail "Empty value supplied for $array_name"
+  case "$array_name" in
+    SELECTED_MEMBERS)
+      for current in "${SELECTED_MEMBERS[@]-}"; do [[ "$current" == "$value" ]] && return; done
+      SELECTED_MEMBERS+=("$value") ;;
+    STATUS_FILTERS)
+      for current in "${STATUS_FILTERS[@]-}"; do [[ "$current" == "$value" ]] && return; done
+      STATUS_FILTERS+=("$value") ;;
+    SEVERITY_FILTERS)
+      for current in "${SEVERITY_FILTERS[@]-}"; do [[ "$current" == "$value" ]] && return; done
+      SEVERITY_FILTERS+=("$value") ;;
+    URGENCY_FILTERS)
+      for current in "${URGENCY_FILTERS[@]-}"; do [[ "$current" == "$value" ]] && return; done
+      URGENCY_FILTERS+=("$value") ;;
+    SERVICE_IDS)
+      for current in "${SERVICE_IDS[@]-}"; do [[ "$current" == "$value" ]] && return; done
+      SERVICE_IDS+=("$value") ;;
+    TEAM_IDS)
+      for current in "${TEAM_IDS[@]-}"; do [[ "$current" == "$value" ]] && return; done
+      TEAM_IDS+=("$value") ;;
+    SCHEDULE_IDS)
+      for current in "${SCHEDULE_IDS[@]-}"; do [[ "$current" == "$value" ]] && return; done
+      SCHEDULE_IDS+=("$value") ;;
+    SELECTED_USER_IDS)
+      for current in "${SELECTED_USER_IDS[@]-}"; do [[ "$current" == "$value" ]] && return; done
+      SELECTED_USER_IDS+=("$value") ;;
+    *) fail "Internal error: unsupported array $array_name" ;;
+  esac
+}
+
+parse_csv_argument() {
+  local array_name=$1 value=$2 item
+  local old_ifs=$IFS
+  IFS=','
+  for item in $value; do
+    append_unique "$array_name" "$item"
+  done
+  IFS=$old_ifs
+}
+
+parse_status_argument() {
+  local value=$1 item
+  local old_ifs=$IFS
+  IFS=','
+  for item in $value; do
+    case "$item" in
+      active|all|triggered|acknowledged|in_triage|started|mitigated|resolved|closed|cancelled|scheduled|in_progress)
+        append_unique STATUS_FILTERS "$item" ;;
+      *) fail "Invalid --status value: $item" ;;
+    esac
+  done
+  IFS=$old_ifs
+}
+
+# Resolve --mine/--member into numeric Rootly user IDs. Empty selection
+# (no --mine/--member) means no user filter.
+resolve_selected_users() {
+  local mode=$1 nickname user_id
+
+  SELECTED_USER_IDS=()
+
+  if [[ "$mode" == "mine" ]]; then
+    SELECTED_MEMBERS=("$ROOTLY_ME_NICKNAME")
+    mode='members'
+  fi
+
+  if [[ "$mode" == "members" ]]; then
+    for nickname in "${SELECTED_MEMBERS[@]}"; do
+      user_id=$(member_user_id "$nickname") || \
+        fail "Unknown nickname: $nickname. Run '$PROGRAM_NAME members'."
+      append_unique SELECTED_USER_IDS "$user_id"
+    done
+  fi
+}
+
+# Expand/validate --status for the chosen resource type and apply defaults.
+finalize_statuses() {
+  local raw=("${STATUS_FILTERS[@]-}") item
+  STATUS_FILTERS=()
+
+  if [[ -z "${raw[0]-}" ]]; then
+    raw=(active)
+  fi
+
+  for item in "${raw[@]}"; do
+    case "$item" in
+      all) STATUS_FILTERS=(all); return ;;
+      active)
+        if [[ "$RESOURCE_TYPE" == "alerts" ]]; then
+          append_unique STATUS_FILTERS triggered
+          append_unique STATUS_FILTERS acknowledged
+        else
+          append_unique STATUS_FILTERS in_triage
+          append_unique STATUS_FILTERS started
+          append_unique STATUS_FILTERS mitigated
+        fi ;;
+      triggered|acknowledged)
+        [[ "$RESOURCE_TYPE" == "alerts" ]] || fail "--status $item applies to alerts only"
+        append_unique STATUS_FILTERS "$item" ;;
+      in_triage|started|mitigated|closed|cancelled|scheduled|in_progress)
+        [[ "$RESOURCE_TYPE" == "incidents" ]] || fail "--status $item applies to incidents only"
+        append_unique STATUS_FILTERS "$item" ;;
+      resolved) append_unique STATUS_FILTERS "$item" ;;
+    esac
+  done
+}
+
+apply_scope_defaults() {
+  [[ -n "$RESOURCE_TYPE" ]] || RESOURCE_TYPE=$ROOTLY_DEFAULT_TYPE
+  case "$RESOURCE_TYPE" in
+    alerts|incidents) ;;
+    *) fail "Invalid type: $RESOURCE_TYPE (use alerts or incidents)" ;;
+  esac
+
+  finalize_statuses
+
+  if [[ "$RESOURCE_TYPE" == "alerts" ]]; then
+    if [[ "${mode:-all}" != all || -n "${SELECTED_USER_IDS[0]+set}" || -n "${SELECTED_MEMBERS[0]+set}" || -n "${TEAM_IDS[0]+set}" || -n "${SEVERITY_FILTERS[0]+set}" ]]; then
+      fail '--mine, --member, --team-id and --severity apply to --type incidents only'
+    fi
+  elif [[ -n "${URGENCY_FILTERS[0]+set}" ]]; then
+    fail '--urgency applies to --type alerts only; use --severity for incidents'
+  elif [[ -z "${TEAM_IDS[0]+set}" && -n "$ROOTLY_TEAM_IDS" ]]; then
+    parse_csv_argument TEAM_IDS "$ROOTLY_TEAM_IDS"
+  fi
+}
+
+# ---- API -------------------------------------------------------------------
+
+api_error_message() {
+  jq -r '(.errors[0].detail // .errors[0].title // .error // .message) // "Rootly request failed"' "$1" 2>/dev/null \
+    || printf 'Rootly request failed'
+}
+
+join_by_comma() {
+  local IFS=','
+  printf '%s' "$*"
+}
+
+# Flatten a JSON:API page of incidents/alerts into one normalized object per
+# line: {id, ref, title, status, severity, url, created_at, updated_at, services}
+FLATTEN_INCIDENTS='
+  (.included // []) as $inc
+  | .data[]? | . as $i
+  | {
+      id: $i.id,
+      ref: ("INC-" + (($i.attributes.sequential_id // 0) | tostring)),
+      title: ($i.attributes.title // ""),
+      status: ($i.attributes.status // "-"),
+      severity: ($i.attributes.severity.data.attributes.slug
+                 // $i.attributes.severity.data.attributes.name // "-"),
+      url: ($i.attributes.url // $i.attributes.short_url // ""),
+      created_at: $i.attributes.created_at,
+      updated_at: $i.attributes.updated_at,
+      services: (
+        [ ($i.attributes.services // [])[] | (.data.attributes.name // .name) ]
+        + [ ($i.relationships.services.data // [])[] as $r
+            | $inc[] | select(.type == "services" and .id == $r.id) | .attributes.name ]
+        | map(select(. != null)) | unique)
+    } | .owners = .services'
+
+FLATTEN_ALERTS='
+  (.included // []) as $inc
+  | .data[]? | . as $a
+  | ([ ($a.relationships.events.data // [])[] as $r
+       | $inc[] | select(.type == "alert_events" and .id == $r.id) | .attributes ]) as $ev
+  | ([ $ev[] | select(.action == "acknowledged" and .user != null)
+       | (.user.full_name // .user.name // .user.email) ] | unique) as $acked
+  | ([ $ev[] | select(.action == "user_paged" and .user != null)
+       | (.user.full_name // .user.name // .user.email) ] | unique) as $paged
+  | {
+      id: $a.id,
+      ref: ($a.attributes.short_id // $a.id),
+      title: ($a.attributes.summary // ""),
+      status: ($a.attributes.status // "-"),
+      severity: ($a.attributes.alert_urgency.urgency
+                 // ($a.attributes.alert_urgency.name | ascii_downcase? ) // "-"),
+      url: ($a.attributes.url // ""),
+      created_at: $a.attributes.created_at,
+      updated_at: ($a.attributes.updated_at // $a.attributes.created_at),
+      services: ([ ($a.attributes.services // [])[] | (.name // .data.attributes.name) ]
+                 | map(select(. != null)) | unique),
+      owners: (if ($acked | length) > 0 then $acked else $paged end)
+    }'
+
+# GET with cursor pagination into $output_file (one normalized JSON per line).
+fetch_items() {
+  local output_file=$1 since=$2 until=$3
+  local endpoint flatten
+  local cursor='' response_file http_code next
+  local -a curl_args
+
+  if [[ "$RESOURCE_TYPE" == "alerts" ]]; then
+    endpoint=alerts; flatten=$FLATTEN_ALERTS
+  else
+    endpoint=incidents; flatten=$FLATTEN_INCIDENTS
+  fi
+  local api_url="${ROOTLY_API_URL%/}/v1/$endpoint"
+
+  : > "$output_file"
+
+  while :; do
+    response_file=$(mktemp "${TMPDIR:-/tmp}/rootly-response.XXXXXX") || \
+      fail 'Unable to create response file'
+
+    curl_args=(
+      -sS --retry 3 --retry-delay 2 --retry-all-errors
+      -o "$response_file" -w '%{http_code}'
+      -G "$api_url"
+      -H 'Accept: application/vnd.api+json'
+      -H "Authorization: Bearer $ROOTLY_API_TOKEN"
+      --data-urlencode "page[size]=$ROOTLY_PAGE_SIZE"
+      --data-urlencode 'sort=-created_at'
+    )
+    if [[ "$endpoint" == "incidents" ]]; then
+      curl_args+=(--data-urlencode 'include=services')
+    else
+      curl_args+=(--data-urlencode 'include=events')
+    fi
+
+    [[ -n "$cursor" ]] && curl_args+=(--data-urlencode "page[after]=$cursor")
+
+    if [[ "${STATUS_FILTERS[0]-}" != "all" && -n "${STATUS_FILTERS[0]+set}" ]]; then
+      curl_args+=(--data-urlencode "filter[status]=$(join_by_comma "${STATUS_FILTERS[@]}")")
+    fi
+    if [[ -n "${SEVERITY_FILTERS[0]+set}" ]]; then
+      curl_args+=(--data-urlencode "filter[severity]=$(join_by_comma "${SEVERITY_FILTERS[@]}")")
+    fi
+    if [[ -n "${SERVICE_IDS[0]+set}" ]]; then
+      if [[ "$endpoint" == "alerts" ]]; then
+        curl_args+=(--data-urlencode "filter[services]=$(join_by_comma "${SERVICE_IDS[@]}")")
+      else
+        curl_args+=(--data-urlencode "filter[service_ids]=$(join_by_comma "${SERVICE_IDS[@]}")")
+      fi
+    fi
+    if [[ -n "${TEAM_IDS[0]+set}" ]]; then
+      curl_args+=(--data-urlencode "filter[team_ids]=$(join_by_comma "${TEAM_IDS[@]}")")
+    fi
+    if [[ -n "${SELECTED_USER_IDS[0]+set}" ]]; then
+      # filter[user_id] is a single integer in the docs; multiple users use
+      # the [in] operator form.
+      if (( ${#SELECTED_USER_IDS[@]} == 1 )); then
+        curl_args+=(--data-urlencode "filter[user_id]=${SELECTED_USER_IDS[0]}")
+      else
+        curl_args+=(--data-urlencode "filter[user_id][in]=$(join_by_comma "${SELECTED_USER_IDS[@]}")")
+      fi
+    fi
+    [[ -n "$since" ]] && curl_args+=(--data-urlencode "filter[created_at][gte]=$since")
+    [[ -n "$until" ]] && curl_args+=(--data-urlencode "filter[created_at][lte]=$until")
+
+    http_code=$(curl "${curl_args[@]}") || {
+      rm -f "$response_file"
+      fail "Unable to connect to $api_url"
+    }
+
+    case "$http_code" in
+      2??) ;;
+      *)
+        local error_message
+        error_message=$(api_error_message "$response_file")
+        rm -f "$response_file"
+        fail "Rootly API returned HTTP $http_code: $error_message" ;;
+    esac
+
+    jq -e . "$response_file" >/dev/null 2>&1 || {
+      rm -f "$response_file"
+      fail 'Rootly returned invalid JSON'
+    }
+
+    jq -c --arg urgencies "$(join_by_comma "${URGENCY_FILTERS[@]-}")" "$flatten"'
+      | select($urgencies == "" or (.severity as $s | ($urgencies | split(",")) | index($s)))
+    ' "$response_file" >> "$output_file" || {
+      rm -f "$response_file"
+      fail "Unable to parse Rootly $endpoint response"
+    }
+
+    next=$(jq -r '.meta.next_cursor // ""' "$response_file")
+    rm -f "$response_file"
+
+    [[ -n "$next" ]] || break
+    cursor=$next
+  done
+}
+
+# jq helpers shared by the renderers.
+JQ_DEFS='
+  def clean_time: sub("\\.[0-9]+(?<z>Z|[+-][0-9]{2}:[0-9]{2})$"; "\(.z)") | sub("\\+00:00$"; "Z")
+    | if test("[+-][0-9]{2}:[0-9]{2}$") then
+        (capture("^(?<d>.*)(?<sg>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2})$")
+         | (.d | sub("\\.[0-9]+$"; "") | . + "Z") as $base
+         | ($base | fromdateiso8601) as $e
+         | ((.h | tonumber) * 3600 + (.m | tonumber) * 60) as $off
+         | (if .sg == "-" then $e + $off else $e - $off end) | todate)
+      else . end;
+  def epoch: clean_time | fromdateiso8601;
+  def age_text($t):
+    ((now - ($t | epoch)) | floor) as $s
+    | if $s < 0 then "0m"
+      elif $s < 3600 then (($s / 60 | floor | tostring) + "m")
+      elif $s < 86400 then (($s / 3600 | floor | tostring) + "h")
+      else (($s / 86400 | floor | tostring) + "d") end;
+  def clip($n): tostring | if length > $n then .[0:($n - 3)] + "..." else . end;
+'
+
+owner_header() {
+  if [[ "$RESOURCE_TYPE" == "alerts" ]]; then printf 'ASSIGNEE'; else printf 'SERVICES'; fi
+}
+
+sev_header() {
+  if [[ "$RESOURCE_TYPE" == "alerts" ]]; then printf 'URGENCY'; else printf 'SEVERITY'; fi
+}
+
+print_plain_items() {
+  local items_file=$1
+  [[ -s "$items_file" ]] || return 0
+  jq -sr "$JQ_DEFS"'
+    sort_by(.updated_at) | reverse[]
+    | [ .ref, .status, .severity,
+        age_text(.created_at), (.owners | join(",")),
+        (.title | gsub("[\\r\\n\\t]+"; " ")) ]
+    | @tsv
+  ' "$items_file"
+}
+
+print_dashboard() {
+  local items_file=$1 summary_only=$2 plain_mode=$3
+  local total unhandled critical sev_hdr own_hdr title_label
+
+  if [[ "$plain_mode" == "1" ]]; then
+    print_plain_items "$items_file"
+    return
+  fi
+
+  sev_hdr=$(sev_header)
+  own_hdr=$(owner_header)
+  title_label=$(printf '%s' "$RESOURCE_TYPE" | tr '[:lower:]' '[:upper:]')
+
+  total=$(jq -s 'length' "$items_file")
+  unhandled=$(jq -s 'map(select(.status | IN("triggered","started","in_triage"))) | length' "$items_file")
+  critical=$(jq -s 'map(select(.severity | test("sev0|sev1|critical|high"; "i"))) | length' "$items_file")
+
+  print_banner "ROOTLY $title_label DASHBOARD" \
+    "Generated: $(date '+%Y-%m-%d %H:%M:%S')   Total: $total   Unhandled: $unhandled   High/Critical: $critical"
+
+  if [[ ! -s "$items_file" ]]; then
+    print_message_box "No matching Rootly $RESOURCE_TYPE."
+    return
+  fi
+
+  [[ "$summary_only" == "1" ]] && return
+
+  jq -sr --argjson w "$ROOTLY_TITLE_WIDTH" --arg hdr "$sev_hdr" --arg ohdr "$own_hdr" "$JQ_DEFS"'
+    ["ID", "STATUS", $hdr, "AGE", $ohdr, "TITLE"],
+    ( sort_by(.updated_at) | reverse[]
+      | [ .ref, .status, .severity,
+          age_text(.created_at), (.owners | join(",") | clip(28)),
+          (.title | gsub("[\\r\\n\\t]+"; " ") | clip($w)) ] )
+    | @tsv
+  ' "$items_file" | render_tsv_table "$title_label — NEWEST UPDATED FIRST" 'incidents'
+}
+
+render_once() {
+  local since=$1 until=$2 summary_only=$3 plain_mode=$4 tmp_file
+
+  tmp_file=$(mktemp "${TMPDIR:-/tmp}/rootly-dashboard.XXXXXX") || \
+    fail 'Unable to create temporary file'
+  run_with_spinner "Fetching Rootly ${RESOURCE_TYPE}…" fetch_items "$tmp_file" "$since" "$until" || exit 1
+  print_dashboard "$tmp_file" "$summary_only" "$plain_mode"
+  rm -f "$tmp_file"
+}
+
+# ---- on-call (best effort; endpoint details not in public docs index) -------
+
+fetch_oncalls() {
+  local output_file=$1
+  local api_url="${ROOTLY_API_URL%/}/v1/oncalls"
+  local http_code
+  local -a curl_args
+
+  curl_args=(
+    -sS --retry 3 --retry-delay 2 --retry-all-errors
+    -o "$output_file" -w '%{http_code}'
+    -G "$api_url"
+    -H 'Accept: application/vnd.api+json'
+    -H "Authorization: Bearer $ROOTLY_API_TOKEN"
+    --data-urlencode 'include=user,schedule'
+  )
+  if [[ -n "${SCHEDULE_IDS[0]+set}" ]]; then
+    curl_args+=(--data-urlencode "filter[schedule_ids]=$(join_by_comma "${SCHEDULE_IDS[@]}")")
+  fi
+  if [[ -n "${TEAM_IDS[0]+set}" ]]; then
+    curl_args+=(--data-urlencode "filter[team_ids]=$(join_by_comma "${TEAM_IDS[@]}")")
+  fi
+
+  http_code=$(curl "${curl_args[@]}") || fail "Unable to connect to $api_url"
+  case "$http_code" in
+    2??) ;;
+    *) fail "Rootly API returned HTTP $http_code: $(api_error_message "$output_file")" ;;
+  esac
+  jq -e . "$output_file" >/dev/null 2>&1 || fail 'Rootly returned invalid JSON'
+}
+
+print_oncalls() {
+  local file=$1 plain_mode=$2 rows
+
+  rows=$(jq -r '
+    (.included // []) as $inc
+    | def lookup($t; $r): if $r == null then null
+        else ($inc[] | select(.type == $t and .id == $r.id) | .attributes) end;
+    [ .data[]? ] | sort_by(.attributes.escalation_policy_name // "", .attributes.escalation_level // 0) | .[]
+    | [ (.attributes.escalation_level // "-" | tostring),
+        (.attributes.escalation_policy_name // "-"),
+        (lookup("users"; .relationships.user.data).full_name
+         // lookup("users"; .relationships.user.data).email // "-"),
+        (lookup("schedules"; .relationships.schedule.data).name // "-"),
+        (.attributes.starts_at // .attributes.start_time // "-"),
+        (.attributes.ends_at // .attributes.end_time // "-") ]
+    | @tsv
+  ' "$file")
+
+  if [[ "$plain_mode" == "1" ]]; then
+    [[ -n "$rows" ]] && printf '%s\n' "$rows"
+    return
+  fi
+  if [[ -z "$rows" ]]; then
+    print_message_box 'No on-call entries returned. Try --raw to inspect the response.'
+    return
+  fi
+  print_banner 'ROOTLY ON-CALL' "Generated: $(date '+%Y-%m-%d %H:%M:%S')"
+  { printf 'LEVEL\tESCALATION POLICY\tUSER\tSCHEDULE\tSTART\tEND\n'; printf '%s\n' "$rows"; } \
+    | render_tsv_table 'CURRENT ON-CALL' 'oncall'
+}
+
+# ---- commands --------------------------------------------------------------
+
+init_scope_globals() {
+  SELECTED_MEMBERS=()
+  SELECTED_USER_IDS=()
+  STATUS_FILTERS=()
+  SEVERITY_FILTERS=()
+  URGENCY_FILTERS=()
+  SERVICE_IDS=()
+  TEAM_IDS=()
+  SCHEDULE_IDS=()
+  RESOURCE_TYPE=''
+}
+
+# Parses the filters shared by list/open. Sets global `mode`.
+# Returns the number of args consumed via the global SCOPE_SHIFT.
+parse_scope_option() {
+  SCOPE_SHIFT=0
+  case "$1" in
+    --type)
+      (( $# >= 2 )) || fail '--type requires alerts or incidents'
+      RESOURCE_TYPE=$2; SCOPE_SHIFT=2 ;;
+    --mine) mode='mine'; SCOPE_SHIFT=1 ;;
+    --member|--team-member)
+      (( $# >= 2 )) || fail "$1 requires a nickname"
+      mode='members'; parse_csv_argument SELECTED_MEMBERS "$2"; SCOPE_SHIFT=2 ;;
+    --status)
+      (( $# >= 2 )) || fail '--status requires a value'
+      parse_status_argument "$2"; SCOPE_SHIFT=2 ;;
+    --urgency)
+      (( $# >= 2 )) || fail '--urgency requires high, medium or low'
+      local u old_ifs=$IFS
+      IFS=','
+      for u in $2; do
+        case "$u" in
+          high|medium|low) append_unique URGENCY_FILTERS "$u" ;;
+          *) IFS=$old_ifs; fail "Invalid --urgency value: $u (use high, medium or low)" ;;
+        esac
+      done
+      IFS=$old_ifs
+      SCOPE_SHIFT=2 ;;
+    --severity)
+      (( $# >= 2 )) || fail '--severity requires a value'
+      parse_csv_argument SEVERITY_FILTERS "$2"; SCOPE_SHIFT=2 ;;
+    --service|--service-id)
+      (( $# >= 2 )) || fail "$1 requires a Rootly service ID"
+      parse_csv_argument SERVICE_IDS "$2"; SCOPE_SHIFT=2 ;;
+    --team-id)
+      (( $# >= 2 )) || fail '--team-id requires a Rootly team ID'
+      parse_csv_argument TEAM_IDS "$2"; SCOPE_SHIFT=2 ;;
+  esac
+}
+
+check_common() {
+  require_command curl
+  require_command jq
+  require_command awk
+  require_command yq
+  load_config
+  [[ "$ROOTLY_PAGE_SIZE" =~ ^[1-9][0-9]*$ ]] || fail 'ROOTLY_PAGE_SIZE must be a positive integer'
+  (( ROOTLY_PAGE_SIZE <= 1000 )) || fail 'ROOTLY_PAGE_SIZE cannot exceed 1000'
+  : "${ROOTLY_API_TOKEN:?Set ROOTLY_API_TOKEN or configure 'api_token' in $ROOTLY_CONFIG_FILE (see config/rootly/rootly.yaml.example)}"
+}
+
+resolve_output_mode() {
+  case "$1" in
+    plain) plain_mode=1 ;;
+    dashboard) plain_mode=0 ;;
+    *) if [[ -t 1 ]]; then plain_mode=0; else plain_mode=1; fi ;;
+  esac
+  (( plain_mode == 1 )) && USE_COLOR=0
+  return 0
+}
+
+refresh_footer() {
+  if (( USE_COLOR == 1 )); then
+    printf '\n\033[2;37mRefreshing every %s seconds. Press Ctrl-C to stop.\033[0m\n' "$1"
+  else
+    printf '\nRefreshing every %s seconds. Press Ctrl-C to stop.\n' "$1"
+  fi
+}
+
+cmd_list() {
+  local mode='all' since='' until='' summary_only=0 watch_seconds=0
+  local output_mode=auto plain_mode=0
+
+  init_scope_globals
+
+  while (( $# > 0 )); do
+    parse_scope_option "$@"
+    if (( SCOPE_SHIFT > 0 )); then shift "$SCOPE_SHIFT"; continue; fi
+    case "$1" in
+      --since) (( $# >= 2 )) || fail '--since requires a timestamp'; since=$2; shift ;;
+      --until) (( $# >= 2 )) || fail '--until requires a timestamp'; until=$2; shift ;;
+      --summary-only) summary_only=1 ;;
+      --plain|--script|--tsv) output_mode=plain ;;
+      --dashboard) output_mode=dashboard ;;
+      --watch)
+        (( $# >= 2 )) || fail '--watch requires seconds'
+        watch_seconds=$2
+        [[ "$watch_seconds" =~ ^[1-9][0-9]*$ ]] || fail '--watch must be a positive integer'
+        shift ;;
+      -h|--help) usage_list; exit 0 ;;
+      *) fail "Unknown option: $1" ;;
+    esac
+    shift
+  done
+
+  check_common
+  resolve_output_mode "$output_mode"
+  (( watch_seconds > 0 && plain_mode == 1 )) && \
+    fail '--watch requires dashboard output; add --dashboard or remove --watch'
+
+  if [[ "$mode" == "members" && -z "${SELECTED_MEMBERS[0]+set}" ]]; then
+    fail '--member requires at least one nickname'
+  fi
+  apply_scope_defaults
+  resolve_selected_users "$mode"
+
+  if (( watch_seconds > 0 )); then
+    while :; do
+      clear
+      render_once "$since" "$until" "$summary_only" "$plain_mode"
+      refresh_footer "$watch_seconds"
+      sleep "$watch_seconds"
+    done
+  else
+    render_once "$since" "$until" "$summary_only" "$plain_mode"
+  fi
+}
+
+cmd_oncall() {
+  local raw=0 output_mode=auto plain_mode=0 tmp_file
+
+  init_scope_globals
+
+  while (( $# > 0 )); do
+    case "$1" in
+      --schedule-id)
+        (( $# >= 2 )) || fail '--schedule-id requires an ID'
+        parse_csv_argument SCHEDULE_IDS "$2"; shift ;;
+      --team-id)
+        (( $# >= 2 )) || fail '--team-id requires an ID'
+        parse_csv_argument TEAM_IDS "$2"; shift ;;
+      --raw) raw=1 ;;
+      --plain|--script|--tsv) output_mode=plain ;;
+      --dashboard) output_mode=dashboard ;;
+      -h|--help) usage_oncall; exit 0 ;;
+      *) fail "Unknown option: $1" ;;
+    esac
+    shift
+  done
+
+  check_common
+  resolve_output_mode "$output_mode"
+
+  if [[ -z "${SCHEDULE_IDS[0]+set}" && -n "$ROOTLY_SCHEDULE_IDS" ]]; then
+    parse_csv_argument SCHEDULE_IDS "$ROOTLY_SCHEDULE_IDS"
+  fi
+  if [[ -z "${TEAM_IDS[0]+set}" && -n "$ROOTLY_TEAM_IDS" ]]; then
+    parse_csv_argument TEAM_IDS "$ROOTLY_TEAM_IDS"
+  fi
+
+  tmp_file=$(mktemp "${TMPDIR:-/tmp}/rootly-oncall.XXXXXX") || fail 'Unable to create temporary file'
+  run_with_spinner 'Fetching Rootly on-call…' fetch_oncalls "$tmp_file" || exit 1
+
+  if (( raw == 1 )); then
+    jq . "$tmp_file"
+  else
+    print_oncalls "$tmp_file" "$plain_mode"
+  fi
+  rm -f "$tmp_file"
+}
+
+cmd_members() {
+  local query=''
+
+  while (( $# > 0 )); do
+    case "$1" in
+      --find)
+        (( $# >= 2 )) || fail '--find requires a name or email'
+        query=$2; shift ;;
+      -h|--help) usage_members; exit 0 ;;
+      *) fail "Unknown option: $1" ;;
+    esac
+    shift
+  done
+
+  require_command yq
+  require_command awk
+  load_config
+
+  if [[ -z "$query" ]]; then
+    list_members
+    return
+  fi
+
+  require_command curl
+  require_command jq
+  : "${ROOTLY_API_TOKEN:?Set ROOTLY_API_TOKEN or configure 'api_token' in $ROOTLY_CONFIG_FILE}"
+
+  local response_file http_code rows
+  response_file=$(mktemp "${TMPDIR:-/tmp}/rootly-users.XXXXXX") || fail 'Unable to create temporary file'
+  http_code=$(curl -sS -o "$response_file" -w '%{http_code}' -G "${ROOTLY_API_URL%/}/v1/users" \
+    -H 'Accept: application/vnd.api+json' \
+    -H "Authorization: Bearer $ROOTLY_API_TOKEN" \
+    --data-urlencode "filter[search]=$query" \
+    --data-urlencode 'page[size]=25') || { rm -f "$response_file"; fail 'Unable to connect to Rootly'; }
+  case "$http_code" in
+    2??) ;;
+    *) local msg; msg=$(api_error_message "$response_file"); rm -f "$response_file"; fail "Rootly API returned HTTP $http_code: $msg" ;;
+  esac
+
+  rows=$(jq -r '.data[]? | [.id, (.attributes.full_name // "-"), (.attributes.email // "-")] | @tsv' "$response_file")
+  rm -f "$response_file"
+
+  if [[ -z "$rows" ]]; then
+    print_message_box "No Rootly users match: $query"
+    return
+  fi
+  { printf 'ROOTLY_USER_ID\tNAME\tEMAIL\n'; printf '%s\n' "$rows"; } \
+    | render_tsv_table "USERS MATCHING: $query" 'members'
+}
+
+# Interactive picker over TSV $rows. multi=1 allows multi-select.
+pick_incidents() {
+  local rows=$1 multi=${2:-0}
+
+  if use_gum; then
+    if [[ "$multi" == "1" ]]; then
+      column -ts $'\t' <<<"$rows" \
+        | gum filter --no-limit --placeholder 'Choose (tab to multi-select)…' --height 15 --header "Choose $RESOURCE_TYPE"
+    else
+      column -ts $'\t' <<<"$rows" \
+        | gum filter --placeholder 'Choose one…' --height 15 --header "Choose $RESOURCE_TYPE"
+    fi
+  else
+    require_command fzf
+    if [[ "$multi" == "1" ]]; then
+      column -ts $'\t' <<<"$rows" \
+        | fzf -m --border=rounded --no-sort --height 50% --reverse --header="Choose $RESOURCE_TYPE (tab to multi-select)"
+    else
+      column -ts $'\t' <<<"$rows" \
+        | fzf --border=rounded --no-sort --height 50% --reverse --header="Choose $RESOURCE_TYPE"
+    fi
+  fi
+}
+
+# Fetch and build picker rows: ref, status, severity, services, title, id, url.
+# id and url are the last two columns; neither contains whitespace.
+build_picker_rows() {
+  local tmp_file
+  tmp_file=$(mktemp "${TMPDIR:-/tmp}/rootly-dashboard.XXXXXX") || fail 'Unable to create temporary file'
+  run_with_spinner "Fetching Rootly ${RESOURCE_TYPE}…" fetch_items "$tmp_file" '' '' || exit 1
+  jq -sr '
+    sort_by(.updated_at) | reverse[]
+    | [ .ref, .status, .severity,
+        ((.owners | join(",")) | if . == "" then "-" else . end),
+        (.title | gsub("[\\r\\n\\t]+"; " ")), .id, .url ]
+    | @tsv
+  ' "$tmp_file"
+  rm -f "$tmp_file"
+}
+
+cmd_open() {
+  local mode='all' rows selected url
+
+  init_scope_globals
+
+  while (( $# > 0 )); do
+    parse_scope_option "$@"
+    if (( SCOPE_SHIFT > 0 )); then shift "$SCOPE_SHIFT"; continue; fi
+    case "$1" in
+      -h|--help) usage_open; exit 0 ;;
+      *) fail "Unknown option: $1" ;;
+    esac
+    shift
+  done
+
+  check_common
+  require_command column
+
+  if [[ "$mode" == "members" && -z "${SELECTED_MEMBERS[0]+set}" ]]; then
+    fail '--member requires at least one nickname'
+  fi
+  apply_scope_defaults
+  resolve_selected_users "$mode"
+
+  rows=$(build_picker_rows)
+  if [[ -z "$rows" ]]; then
+    print_message_box "No matching $RESOURCE_TYPE."
+    return
+  fi
+
+  selected=$(pick_incidents "$rows" 0)
+  [[ -n "$selected" ]] || exit 0
+
+  url=$(awk '{print $NF}' <<<"$selected")
+  open_url "$url"
+}
+
+# Acknowledge alerts: POST /v1/alerts/{id}/acknowledge
+cmd_ack() {
+  local mode='all' rows selected line ref id http_code response_file
+  local -a refs=()
+
+  init_scope_globals
+  RESOURCE_TYPE=alerts
+
+  while (( $# > 0 )); do
+    case "$1" in
+      --service|--service-id)
+        (( $# >= 2 )) || fail "$1 requires a Rootly service"
+        parse_csv_argument SERVICE_IDS "$2"; shift ;;
+      -h|--help) usage_ack; exit 0 ;;
+      -*) fail "Unknown option: $1" ;;
+      *)
+        local old_ifs=$IFS item
+        IFS=','
+        for item in $1; do refs+=("$item"); done
+        IFS=$old_ifs ;;
+    esac
+    shift
+  done
+
+  check_common
+  require_command column
+  STATUS_FILTERS=(triggered)
+
+  rows=$(build_picker_rows)
+  if [[ -z "$rows" ]]; then
+    print_message_box 'No triggered alerts to acknowledge.'
+    return
+  fi
+
+  if (( ${#refs[@]} > 0 )); then
+    selected=''
+    while IFS= read -r line; do
+      for ref in "${refs[@]}"; do
+        if [[ "$(awk -F'\t' '{print $1}' <<<"$line")" == "$ref" ]]; then
+          selected+="$line"$'\n'
+          break
+        fi
+      done
+    done <<<"$rows"
+    [[ -n "$selected" ]] || fail "No triggered alert(s) matching: ${refs[*]}"
+  else
+    selected=$(pick_incidents "$(cut -f1-6 <<<"$rows")" 1)
+    [[ -n "$selected" ]] || exit 0
+  fi
+
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    if (( ${#refs[@]} > 0 )); then
+      id=$(awk -F'\t' '{print $6}' <<<"$line")
+      ref=$(awk -F'\t' '{print $1}' <<<"$line")
+    else
+      # picker rows are column-aligned; the alert UUID is the last field.
+      id=$(awk '{print $NF}' <<<"$line")
+      ref=$(awk '{print $1}' <<<"$line")
+    fi
+
+    response_file=$(mktemp "${TMPDIR:-/tmp}/rootly-ack.XXXXXX") || fail 'Unable to create temporary file'
+    http_code=$(curl -sS -o "$response_file" -w '%{http_code}' \
+      -X POST "${ROOTLY_API_URL%/}/v1/alerts/$id/acknowledge" \
+      -H 'Accept: application/vnd.api+json' \
+      -H 'Content-Type: application/vnd.api+json' \
+      -H "Authorization: Bearer $ROOTLY_API_TOKEN") || { rm -f "$response_file"; fail 'Unable to connect to Rootly'; }
+    case "$http_code" in
+      2??) printf 'Acknowledged %s\n' "$ref" ;;
+      *) printf 'Failed to acknowledge %s: HTTP %s: %s\n' "$ref" "$http_code" "$(api_error_message "$response_file")" >&2 ;;
+    esac
+    rm -f "$response_file"
+  done <<<"$selected"
+}
+
+# ---- analyze (AI) ------------------------------------------------------------
+
+# Fetch one alert (by short ID) with its events into $out as a single
+# compact JSON object.
+fetch_alert_detail() {
+  local ref=$1 out=$2 response_file http_code
+  response_file=$(mktemp "${TMPDIR:-/tmp}/rootly-alert.XXXXXX") || fail 'Unable to create temporary file'
+
+  http_code=$(curl -sS --retry 3 --retry-delay 2 --retry-all-errors \
+    -o "$response_file" -w '%{http_code}' -G "${ROOTLY_API_URL%/}/v1/alerts/$ref" \
+    -H 'Accept: application/vnd.api+json' \
+    -H "Authorization: Bearer $ROOTLY_API_TOKEN" \
+    --data-urlencode 'include=events') || { rm -f "$response_file"; fail 'Unable to connect to Rootly'; }
+
+  case "$http_code" in
+    2??) ;;
+    404) rm -f "$response_file"; fail "Alert not found: $ref" ;;
+    *) local msg; msg=$(api_error_message "$response_file"); rm -f "$response_file"; fail "Rootly API returned HTTP $http_code: $msg" ;;
+  esac
+
+  jq -c '
+    (.data.attributes) as $a
+    | [ (.included // [])[] | select(.type == "alert_events") | .attributes ] as $ev
+    | {
+        ref: $a.short_id,
+        summary: $a.summary,
+        description: ($a.description // ""),
+        status: $a.status,
+        urgency: ($a.alert_urgency.urgency // $a.alert_urgency.name // "-"),
+        source: $a.source,
+        started_at: $a.started_at,
+        acknowledged_at: $a.acknowledged_at,
+        resolved_at: $a.resolved_at,
+        labels: ($a.labels // []),
+        external_url: ($a.external_url // ""),
+        url: ($a.url // ""),
+        services: [ ($a.services // [])[] | (.name // .data.attributes.name) ],
+        environments: [ ($a.environments // [])[] | (.name // .data.attributes.name) ],
+        timeline: ( $ev | sort_by(.created_at)
+                    | map({ at: .created_at, action: .action,
+                              user: (.user.full_name // .user.name // null),
+                              detail: (.detail // null) }) ),
+        payload: (($a.data // {}) | del(.rootly) | tojson | .[0:6000])
+      }
+  ' "$response_file" > "$out" || { rm -f "$response_file"; fail "Unable to parse alert $ref"; }
+  rm -f "$response_file"
+}
+
+# Build the AI prompt from a file of alert detail objects (one per line).
+build_analysis_prompt() {
+  local details_file=$1 count=$2
+
+  cat <<PROMPT
+You are an experienced SRE helping an on-call engineer triage Rootly alerts.
+Analyze the alert data below. Work only from this data and do not use any
+tools. Be concise and concrete. If something cannot be determined from the
+data, say so rather than guessing.
+
+Respond in Markdown with these sections:
+## Summary
+What fired, for what system or pipeline, and how severe it looks.
+## Likely cause
+Most probable causes, ranked, each with the evidence from the data and a
+confidence (high/medium/low).
+## Suggested next steps
+Concrete first checks and actions, in order. Reference the alert's external
+link where it helps.
+PROMPT
+
+  if (( count > 1 )); then
+    cat <<PROMPT
+## Priority and grouping
+Which alerts to handle first and why. Call out alerts that look related or
+duplicates and could share one investigation.
+PROMPT
+  fi
+
+  printf '\nAlert data (%s alert(s)); timestamps include their UTC offset:\n' "$count"
+
+  jq -r '
+    "\n==== ALERT " + .ref + " ====",
+    "Summary: " + (.summary | tostring),
+    "Status: " + .status + " | Urgency: " + .urgency + " | Source: " + (.source // "-"),
+    "Started: " + (.started_at // "-") + " | Acknowledged: " + (.acknowledged_at // "-") + " | Resolved: " + (.resolved_at // "-"),
+    (if .description != "" then "Description: " + .description else empty end),
+    (if (.services | length) > 0 then "Services: " + (.services | join(", ")) else empty end),
+    (if (.labels | length) > 0 then "Labels: " + ([.labels[] | "\(.key)=\(.value)"] | join(", ")) else empty end),
+    (if .external_url != "" then "Alert link: " + .external_url else empty end),
+    "Timeline:",
+    (.timeline[] | "  - " + .at + "  " + .action
+        + (if .user then "  (" + .user + ")" else "" end)
+        + (if .detail then "  " + .detail else "" end)),
+    "Original alert payload (JSON, truncated): " + .payload
+  ' "$details_file"
+}
+
+# Render Markdown nicely on an interactive terminal (gum, then glow); print
+# it unchanged when piped or when no renderer is installed.
+render_markdown() {
+  local file=$1
+  if (( USE_COLOR == 1 )) && command -v gum >/dev/null 2>&1; then
+    gum format < "$file"
+  elif (( USE_COLOR == 1 )) && command -v glow >/dev/null 2>&1; then
+    glow - < "$file"
+  else
+    cat "$file"
+  fi
+}
+
+cmd_analyze() {
+  local mode='all' all=0 max=10 print_prompt=0 raw_output=0 ai_command=''
+  local -a refs=()
+  local rows selected line ref item tmp_dir details_file prompt_file answer_file
+
+  init_scope_globals
+  RESOURCE_TYPE=alerts
+
+  while (( $# > 0 )); do
+    parse_scope_option "$@"
+    if (( SCOPE_SHIFT > 0 )); then shift "$SCOPE_SHIFT"; continue; fi
+    case "$1" in
+      --all) all=1 ;;
+      --max)
+        (( $# >= 2 )) || fail '--max requires a number'
+        max=$2
+        [[ "$max" =~ ^[1-9][0-9]*$ ]] || fail '--max must be a positive integer'
+        shift ;;
+      --ai-command)
+        (( $# >= 2 )) || fail '--ai-command requires a command'
+        ai_command=$2; shift ;;
+      --print-prompt) print_prompt=1 ;;
+      --raw) raw_output=1 ;;
+      -h|--help) usage_analyze; exit 0 ;;
+      -*) fail "Unknown option: $1" ;;
+      *)
+        local old_ifs=$IFS
+        IFS=','
+        for item in $1; do refs+=("$item"); done
+        IFS=$old_ifs ;;
+    esac
+    shift
+  done
+
+  check_common
+  RESOURCE_TYPE=alerts
+  apply_scope_defaults
+  resolve_selected_users "$mode"
+
+  if (( ${#refs[@]} == 0 )); then
+    require_command column
+    rows=$(build_picker_rows)
+    if [[ -z "$rows" ]]; then
+      print_message_box 'No matching alerts to analyze.'
+      return
+    fi
+    if (( all == 1 )); then
+      while IFS= read -r line; do
+        [[ -n "$line" ]] && refs+=("$(awk -F'\t' '{print $1}' <<<"$line")")
+      done <<<"$rows"
+    else
+      selected=$(pick_incidents "$(cut -f1-6 <<<"$rows")" 1)
+      [[ -n "$selected" ]] || exit 0
+      while IFS= read -r line; do
+        [[ -n "$line" ]] && refs+=("$(awk '{print $1}' <<<"$line")")
+      done <<<"$selected"
+    fi
+  fi
+
+  if (( ${#refs[@]} > max )); then
+    printf 'Note: %s alerts matched; analyzing the %s most recent (see --max).\n' "${#refs[@]}" "$max" >&2
+    refs=("${refs[@]:0:$max}")
+  fi
+
+  tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/rootly-analyze.XXXXXX") || fail 'Unable to create temporary directory'
+  details_file="$tmp_dir/details.jsonl"
+  prompt_file="$tmp_dir/prompt.txt"
+  answer_file="$tmp_dir/answer.txt"
+  : > "$details_file"
+
+  for ref in "${refs[@]}"; do
+    fetch_alert_detail "$ref" "$tmp_dir/one.json" || { rm -rf "$tmp_dir"; exit 1; }
+    cat "$tmp_dir/one.json" >> "$details_file"
+  done
+
+  build_analysis_prompt "$details_file" "${#refs[@]}" > "$prompt_file"
+
+  if (( print_prompt == 1 )); then
+    cat "$prompt_file"
+    rm -rf "$tmp_dir"
+    return
+  fi
+
+  ai_command=${ai_command:-$ROOTLY_AI_COMMAND}
+  local -a ai_cmd
+  read -r -a ai_cmd <<<"$ai_command"
+  [[ -n "${ai_cmd[0]-}" ]] || fail 'No AI command configured (set ai_command or ROOTLY_AI_COMMAND)'
+  command -v "${ai_cmd[0]}" >/dev/null 2>&1 || fail "AI command not found: ${ai_cmd[0]}"
+
+  run_ai() { "${ai_cmd[@]}" < "$prompt_file" > "$answer_file"; }
+  run_with_spinner "Analyzing ${#refs[@]} alert(s) with AI…" run_ai || {
+    rm -rf "$tmp_dir"
+    fail "AI command failed: $ai_command"
+  }
+
+  print_banner 'ROOTLY AI ANALYSIS' "Alerts: ${refs[*]}"
+  printf '\n'
+  if (( raw_output == 1 )); then
+    cat "$answer_file"
+  else
+    render_markdown "$answer_file"
+  fi
+  rm -rf "$tmp_dir"
+}
+
+main() {
+  local command=${1:-}
+
+  case "$command" in
+    ''|-h|--help) usage; exit 0 ;;
+    --version) printf 'rootly %s\n' "$SCRIPT_VERSION"; exit 0 ;;
+    list) shift; cmd_list "$@" ;;
+    oncall) shift; cmd_oncall "$@" ;;
+    ack) shift; cmd_ack "$@" ;;
+    analyze) shift; cmd_analyze "$@" ;;
+    open) shift; cmd_open "$@" ;;
+    members) shift; cmd_members "$@" ;;
+    *) fail "Unknown command: $command (see --help)" ;;
+  esac
+}
+
+main "$@"

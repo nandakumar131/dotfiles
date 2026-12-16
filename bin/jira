@@ -546,7 +546,7 @@ build_assignee_clause() {
 fetch_issues() {
   local jql=$1
   local output_file=$2
-  local api_url="${JIRA_URL%/}/rest/api/${JIRA_API_VERSION}/search"
+  local api_url="${JIRA_URL%/}/rest/api/${JIRA_API_VERSION}/search/jql/"
   local start_at=0
   local count total response
 
