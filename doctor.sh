@@ -83,6 +83,7 @@ LOCAL_FILES=(
 	"${HOME}/.config/starship/prompt.char.local"
 	"${HOME}/.config/jira/jira.yaml"
 	"${HOME}/.config/pagerduty/pagerduty.yaml"
+	"${HOME}/.config/rootly/rootly.yaml"
 )
 
 for local_file in "${LOCAL_FILES[@]}"; do

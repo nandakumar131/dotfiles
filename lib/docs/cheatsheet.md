@@ -1,6 +1,6 @@
 # Shortcuts & Keybindings Cheatsheet
 
-Opened by `?` on an empty prompt (`lib/cheatsheet.sh`). Type to fuzzy-search; every row carries its tool and origin, so `tmux custom` or `zsh plugin` narrows things down.
+Opened by `?` on an empty prompt (`lib/cheatsheet.sh`). Type to search; every row carries its tool and origin, so `tmux custom` or `zsh plugin` narrows things down.
 
 **Origin legend**
 - **custom**: defined in this dotfiles repo
@@ -94,7 +94,7 @@ Opened by `?` on an empty prompt (`lib/cheatsheet.sh`). Type to fuzzy-search; ev
 | Ctrl-e | Edit the current command in `$EDITOR` (nvim) | zsh | override (replaces end-of-line) |
 | Ctrl-u | Kill from cursor to start of line | zsh | override (replaces kill-whole-line) |
 | Ctrl-Space | Move forward one word (also accepts one word of an autosuggestion) | zsh | custom |
-| Alt-r (or Option-r) | Interactive find/replace on the current command line | zsh widget | custom |
+| Alt-r | Interactive find/replace on the current command line | zsh widget | custom |
 | Up / Down | History search matching the text already typed | zsh | override (replaces atuin's Up binding) |
 | Space | Expand history references (`!!`, `!$`) as you type | zsh | custom |
 | Ctrl-r | Fuzzy search shell history | atuin | plugin |
@@ -105,6 +105,8 @@ Opened by `?` on an empty prompt (`lib/cheatsheet.sh`). Type to fuzzy-search; ev
 | Alt-. | Insert last argument of previous command; repeat to walk back | zsh | builtin |
 | Ctrl-a | Beginning of line | zsh | builtin |
 | Alt-b / Alt-f | Move back / forward one word | zsh | builtin |
+| Alt-t | swap shell words, using shell-aware boundaries | zsh | builtin |
+| Ctrl-x then r | replace argument under the cursor | zsh | custom | 
 | Ctrl-w | Delete previous word | zsh | builtin |
 | Ctrl-k | Delete to end of line | zsh | builtin |
 | Ctrl-y | Paste back the last killed text | zsh | builtin |

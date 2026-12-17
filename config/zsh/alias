@@ -59,8 +59,8 @@ alias xd='tmux detach'
 command -v kitten >/dev/null 2>&1 && alias goto='kitten ssh'
 
 # todo
-alias today='/Users/nanda.vadivelu/.dotfiles/bin/todo today | mdcat --columns 150'
-alias review='/Users/nanda.vadivelu/.dotfiles/bin/todo review | mdcat --columns 150'
-alias inprogress='/Users/nanda.vadivelu/.dotfiles/bin/todo inprogress | mdcat --columns 150'
-alias todo='/Users/nanda.vadivelu/.dotfiles/bin/todo | mdcat --columns 150'
+alias today='${HOME}/.dotfiles/bin/todo today | mdcat --columns 150'
+alias review='${HOME}/.dotfiles/bin/todo review | mdcat --columns 150'
+alias inprogress='${HOME}/.dotfiles/bin/todo inprogress | mdcat --columns 150'
+alias todo='${HOME}/.dotfiles/bin/todo | mdcat --columns 150'
 
