@@ -54,10 +54,6 @@ alias xls='tmux ls'
 alias xa='tmux attach -t'
 alias xd='tmux detach'
 
-
-# kitten
-command -v kitten >/dev/null 2>&1 && alias goto='kitten ssh'
-
 # todo
 alias today='${HOME}/.dotfiles/bin/todo today | mdcat --columns 150'
 alias review='${HOME}/.dotfiles/bin/todo review | mdcat --columns 150'

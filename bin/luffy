@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Run the local Luffy assistant from anywhere, without activating its venv.
+# The venv's console script has its own python shebang, so calling it by
+# absolute path is enough. Override the checkout location with LUFFY_HOME.
+set -euo pipefail
+
+LUFFY_HOME="${LUFFY_HOME:-$HOME/Codebase/luffy}"
+LUFFY_BIN="${LUFFY_HOME}/.venv/bin/luffy"
+
+if [ ! -x "$LUFFY_BIN" ]; then
+  echo "luffy: not found at ${LUFFY_BIN}" >&2
+  echo "       set LUFFY_HOME to your checkout, or create its venv (see its README)." >&2
+  exit 127
+fi
+
+exec "$LUFFY_BIN" "$@"

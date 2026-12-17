@@ -55,6 +55,8 @@ Opened by `?` on an empty prompt (`lib/cheatsheet.sh`). Type to search; every ro
 | Prefix Ctrl-h / j / k / l | Resize pane by 5 cells (repeatable) | tmux | custom |
 | Prefix m | Zoom/unzoom current pane (repeatable) | tmux | custom |
 | Prefix / | Open this cheatsheet in a popup | tmux | custom |
+| Prefix a | Open Luffy in a popup; reattaches to the running chat if there is one | tmux + luffy | custom |
+| Luffy popup: Esc | Hide the popup but keep Luffy running in the background (`/quit` or Ctrl-d really ends it) | tmux + luffy | custom |
 | Prefix g | lazygit in a 90% rounded popup, in the pane's directory | tmux | custom |
 | Prefix t | sesh session/project picker (fzf-tmux popup) | tmux + sesh | custom |
 | Prefix f | tmux-fingers: hint-copy tokens on screen (also matches `HDFS-123` / `HDDS-123`) | tmux-fingers | plugin |
@@ -95,6 +97,9 @@ Opened by `?` on an empty prompt (`lib/cheatsheet.sh`). Type to search; every ro
 | Ctrl-u | Kill from cursor to start of line | zsh | override (replaces kill-whole-line) |
 | Ctrl-Space | Move forward one word (also accepts one word of an autosuggestion) | zsh | custom |
 | Alt-r | Interactive find/replace on the current command line | zsh widget | custom |
+| Alt-Enter | Ask Luffy what you typed instead of running it (nothing is echoed; `lask '...'` is saved in history so Up + Enter re-asks). Spinner for up to 30s; if answered it prints. Enter or Ctrl-C (or the 30s running out) gives the prompt back while Luffy keeps working, and a notice appears when it is ready | zsh widget + luffy | custom |
+| Ctrl-x a | Turn a plain-English sentence into a shell command for you to review. | zsh widget + luffy | custom |
+| Alt-a | View the latest Luffy answer (tmux popup or pager; q closes) | zsh widget + luffy | override (replaces accept-and-hold) |
 | Up / Down | History search matching the text already typed | zsh | override (replaces atuin's Up binding) |
 | Space | Expand history references (`!!`, `!$`) as you type | zsh | custom |
 | Ctrl-r | Fuzzy search shell history | atuin | plugin |
@@ -105,8 +110,8 @@ Opened by `?` on an empty prompt (`lib/cheatsheet.sh`). Type to search; every ro
 | Alt-. | Insert last argument of previous command; repeat to walk back | zsh | builtin |
 | Ctrl-a | Beginning of line | zsh | builtin |
 | Alt-b / Alt-f | Move back / forward one word | zsh | builtin |
+| Ctrl-x r | Replace one argument of the current command | zsh | custom |
 | Alt-t | swap shell words, using shell-aware boundaries | zsh | builtin |
-| Ctrl-x then r | replace argument under the cursor | zsh | custom | 
 | Ctrl-w | Delete previous word | zsh | builtin |
 | Ctrl-k | Delete to end of line | zsh | builtin |
 | Ctrl-y | Paste back the last killed text | zsh | builtin |
@@ -181,6 +186,11 @@ Opened by `?` on an empty prompt (`lib/cheatsheet.sh`). Type to search; every ro
 | router | Resolve a ticket/ID to a URL and open it (used by Alacritty Ctrl-Shift-O) | router | custom |
 | launcher | fzf command picker behind Ctrl-g | `launcher` | custom |
 | todo | Task lists from the Obsidian vault | todo | custom |
+| lask question | Same as Alt-Enter, typed by hand: `lask why is my disk full` | zsh + luffy | custom |
+| lview [file] | View the latest (or a given) Luffy answer | zsh + luffy | custom |
+| luffy-questions [-a] | List questions still being answered, or answered but not viewed yet (-a: all) | zsh + luffy | custom |
+| luffy-answers | fzf picker over every saved Luffy answer (rendered preview); answers live in `~/.local/share/luffy/answers/` | zsh + luffy | custom |
+| luffy | Local AI assistant: interactive chat, or `luffy -p "question"` for one answer. Piped stdin becomes context (e.g. git diff into luffy -p "commit message"). Flags: `--plain`, `--no-stdin` | luffy | custom |
 
 
 ## Neovim  `config/nvim/lua/config/keymaps.lua`  (LazyVim)
@@ -199,5 +209,4 @@ Opened by `?` on an empty prompt (`lib/cheatsheet.sh`). Type to search; every ro
 
 - **Ctrl-t, Ctrl-f, Ctrl-e, Ctrl-u** are rebound after fzf/zsh load, so fzf's file picker, `forward-char`, `end-of-line` and `kill-whole-line` are shadowed.
 - **Up/Down** are bound after `atuin init`, so atuin's Up-arrow popup is replaced by prefix history search. Ctrl-r still opens atuin.
-- **`goto`** is defined twice; the `kitten ssh` version wins when kitty is installed.
 - `git cm`, `mum`, `pom` assume a `master` default branch, while `init.defaultBranch` is `main`.

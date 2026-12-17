@@ -124,6 +124,7 @@ cat <<'EOF'
 Done. Final status:
 EOF
 
+# shellcheck source=/dev/null
 . ~/.zshrc
 
 "${SCRIPT_DIR}/doctor.sh" || true

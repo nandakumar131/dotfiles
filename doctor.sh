@@ -55,8 +55,8 @@ done < "${SCRIPT_DIR}/packages/packages.list"
 # line here would just contradict the OK/MISSING already reported above.
 check_manifest() {
 	local file="$1"
-	local name platforms dest bin cmd_or_repo
-	while IFS='|' read -r name platforms dest bin cmd_or_repo; do
+	local name platforms dest bin _unused
+	while IFS='|' read -r name platforms dest bin _unused; do
 		[[ -z "$name" || "$name" == \#* ]] && continue
 		platform_applies "$platforms" "$MANAGER" || continue
 
@@ -70,6 +70,50 @@ check_manifest() {
 
 check_manifest "${SCRIPT_DIR}/packages/script.install"
 check_manifest "${SCRIPT_DIR}/packages/git.install"
+
+echo
+echo "== apps, fonts and themes =="
+
+if [ "$(uname -s)" = "Darwin" ]; then
+	for app in Alacritty Karabiner-Elements; do
+		if [ -d "/Applications/${app}.app" ] || [ -d "${HOME}/Applications/${app}.app" ]; then
+			echo "OK      ${app}.app"
+		else
+			echo "MISSING ${app}.app (install by hand)"
+		fi
+	done
+fi
+
+# Nerd Font used by Alacritty (config/alacritty/alacritty.toml)
+# (captured first: `grep -q` closing the pipe early would trip pipefail)
+font_list=$({ fc-list 2>/dev/null; ls "${HOME}/Library/Fonts" /Library/Fonts 2>/dev/null; } || true)
+if grep -qi 'hack.*nerd' <<<"$font_list"; then
+	echo "OK      Hack Nerd Font"
+else
+	echo "MISSING Hack Nerd Font (install by hand: brew install --cask font-hack-nerd-font)"
+fi
+
+# Every theme file Alacritty imports must exist, or the whole config is rejected.
+alacritty_conf="${SCRIPT_DIR}/config/alacritty/alacritty.toml"
+if [ -f "$alacritty_conf" ]; then
+	while IFS= read -r theme; do
+		theme_path="${theme/#\~/$HOME}"
+		if [ -f "$theme_path" ]; then
+			echo "OK      alacritty import ${theme}"
+		else
+			echo "MISSING alacritty import ${theme}"
+		fi
+	done < <(grep -E '^[[:space:]]*"[^"]+\.toml",?' "$alacritty_conf" | sed -E 's/^[[:space:]]*"([^"]+)".*/\1/')
+fi
+
+if command -v bat >/dev/null 2>&1; then
+	bat_themes=$(bat --list-themes 2>/dev/null || true)
+	if grep -qx 'Catppuccin Mocha' <<<"$bat_themes"; then
+		echo "OK      bat theme Catppuccin Mocha"
+	else
+		echo "MISSING bat theme Catppuccin Mocha (needs bat 0.25+, or set BAT_THEME)"
+	fi
+fi
 
 echo
 echo "== local overrides (optional, not tracked by this repo) =="

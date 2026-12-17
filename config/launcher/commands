@@ -6,6 +6,6 @@
 
  my jiras|jira list --mine
  open jira|jira open
- jira dashboard|jira list --sprint "Core Storage Infra Blr H126-7"
+ jira dashboard|jira list
  open pagerduty|pagerduty open --urgency high
  on-call who|pd oncall

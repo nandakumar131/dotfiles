@@ -22,6 +22,7 @@ fail() {
 command -v fzf >/dev/null 2>&1 || fail "'fzf' is required but not found in PATH"
 
 pick() {
+  # shellcheck disable=SC1083  # {1} is an fzf placeholder, not a shell brace
   local opts=(
     --delimiter '|' --with-nth={1} --prompt "launch> "
     --border-label ' launcher '

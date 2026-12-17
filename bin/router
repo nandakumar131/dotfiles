@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 
 set -euo pipefail
+# shellcheck source=/dev/null
 . ~/.config/zsh/zshrc.local 2>/dev/null
 
 if [[ $# -gt 0 ]]; then
@@ -14,7 +15,7 @@ else
     exit 1
 fi
 
-if [ $(uname) = "Darwin" ]; then
+if [ "$(uname)" = "Darwin" ]; then
     Launcher="open"
 else
     Launcher="xdg-open"

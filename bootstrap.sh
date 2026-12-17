@@ -11,6 +11,7 @@ REPO_URL="https://github.com/nandakumar131/dotfiles.git"
 DOTFILES_DIR="${HOME}/.dotfiles"
 
 if [ -d "${DOTFILES_DIR}/.git" ]; then
+	# shellcheck disable=SC2088  # literal ~ in a message, not a path
 	echo "~/.dotfiles already exists, pulling latest instead of cloning..."
 	git -C "$DOTFILES_DIR" pull --ff-only
 else

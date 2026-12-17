@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
 
 
-VAULT=${VAULT_BASE:-"~/vault"} 
+VAULT="${VAULT_BASE:-$HOME/vault}"
 
 case "$1" in
 
   "today")
-    grep -h -r -E "\[ \].*#today" ${VAULT} | awk -F '\\[ \\]' '{print "-" $2}'
+    grep -h -r -E "\[ \].*#today" "${VAULT}" | awk -F '\\[ \\]' '{print "-" $2}'
   ;;
 
   "review")
-    grep -h -r -E "\[ \].*#review" ${VAULT} | awk -F '\\[ \\]' '{print "-" $2}'
+    grep -h -r -E "\[ \].*#review" "${VAULT}" | awk -F '\\[ \\]' '{print "-" $2}'
   ;;
 
   "inprogress")
-    grep -h -r '^\- \[\/]' ${VAULT} | awk -F '\\[\/\\]' '{print "-" $2}' 
+    grep -h -r '^\- \[\/]' "${VAULT}" | awk -F '\\[\/\\]' '{print "-" $2}' 
   ;;
 
   *)
-    grep -r '^\- \[ ]' ${VAULT} | grep "Daily Notes" | awk -F '\\[ \\]' '{print "-" $2}'
+    grep -r '^\- \[ ]' "${VAULT}" | grep "Daily Notes" | awk -F '\\[ \\]' '{print "-" $2}'
   ;;
 esac

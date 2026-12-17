@@ -996,7 +996,7 @@ cmd_list() {
 }
 
 cmd_oncall() {
-  local raw=0 output_mode=auto plain_mode=0 tmp_file
+  local want_raw=0 output_mode=auto plain_mode=0 tmp_file
 
   init_scope_globals
 
@@ -1008,7 +1008,7 @@ cmd_oncall() {
       --team-id)
         (( $# >= 2 )) || fail '--team-id requires an ID'
         parse_csv_argument TEAM_IDS "$2"; shift ;;
-      --raw) raw=1 ;;
+      --raw) want_raw=1 ;;
       --plain|--script|--tsv) output_mode=plain ;;
       --dashboard) output_mode=dashboard ;;
       -h|--help) usage_oncall; exit 0 ;;
@@ -1030,7 +1030,7 @@ cmd_oncall() {
   tmp_file=$(mktemp "${TMPDIR:-/tmp}/rootly-oncall.XXXXXX") || fail 'Unable to create temporary file'
   run_with_spinner 'Fetching Rootly on-call…' fetch_oncalls "$tmp_file" || exit 1
 
-  if (( raw == 1 )); then
+  if (( want_raw == 1 )); then
     jq . "$tmp_file"
   else
     print_oncalls "$tmp_file" "$plain_mode"
