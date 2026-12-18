@@ -3,10 +3,25 @@ typeset -g TERMINAL_CHEATSHEET_FILE="${TERMINAL_CHEATSHEET_FILE:-${TERMINAL_CHEA
 
 # Turn the markdown tables into aligned, coloured lines: one per shortcut,
 # prefixed with its section heading so searching matches the heading too.
+# Long actions are word-wrapped to the terminal width, and the continuation
+# lines keep the column separators so the text stays under ACTION.
+# With nul=1 every shortcut (all its lines) ends in a NUL, for fzf --read0.
 _terminal_cheatsheet_render() {
-    awk '
+    local cols=${TERMINAL_CHEATSHEET_COLS:-}
+    [[ -n $cols ]] || cols=$({ command stty size </dev/tty } 2>/dev/null | awk '{print $2}')
+    [[ $cols == <-> ]] || cols=${COLUMNS:-120}
+    awk -v cols="$cols" -v nul="${1:-0}" '
     function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
     function clean(s) { gsub(/`/, "", s); gsub(/\*\*/, "", s); return trim(s) }
+    function wrap(s, w, out,   n, words, i, line, m) {
+        n = split(s, words, " "); line = ""; m = 0
+        for (i = 1; i <= n; i++) {
+            if (line != "" && length(line) + 1 + length(words[i]) > w) { out[++m] = line; line = words[i] }
+            else line = (line == "" ? words[i] : line " " words[i])
+        }
+        out[++m] = line
+        return m
+    }
     function pad(s, w) { return s sprintf("%" (w - length(s)) "s", "") }
     function originColor(o) {
         if (o ~ /^custom/)   return "\033[32m"
@@ -44,11 +59,25 @@ _terminal_cheatsheet_render() {
     function rule(w,   r, j) { r = ""; for (j = 0; j < w; j++) r = r "─"; return r }
     END {
         if (ws < 7) ws = 7; if (wk < 4) wk = 4; if (wo < 6) wo = 6; if (wt < 4) wt = 4
-        printf "\033[1m%s │ %s │ %s │ %s │ %s\033[0m\n", pad("SECTION", ws), pad("KEYS", wk), pad("ORIGIN", wo), pad("TOOL", wt), "ACTION"
-        printf "\033[2m%s─┼─%s─┼─%s─┼─%s─┼─%s\033[0m\n", rule(ws), rule(wk), rule(wo), rule(wt), rule(40)
-        for (i = 1; i <= rows; i++)
-            printf "\033[36m%s\033[0m \033[2m│\033[0m \033[1;33m%s\033[0m \033[2m│\033[0m %s%s\033[0m \033[2m│\033[0m \033[2m%s\033[0m \033[2m│\033[0m %s\n",
-                pad(S[i], ws), pad(K[i], wk), originColor(O[i]), pad(O[i], wo), pad(T[i], wt), A[i]
+        aw = cols - (ws + wk + wo + wt + 12) - 4
+        if (aw < 30) aw = 30
+        printf "\033[1m%s │ %s │ %s │ %s │ %s\033[0m", pad("SECTION", ws), pad("KEYS", wk), pad("ORIGIN", wo), pad("TOOL", wt), "ACTION"
+        printf (nul ? "\001" : "\n")
+        printf "\033[2m%s─┼─%s─┼─%s─┼─%s─┼─%s\033[0m", rule(ws), rule(wk), rule(wo), rule(wt), rule(aw)
+        printf (nul ? "\001" : "\n")
+        d = "\033[2m│\033[0m"
+        for (i = 1; i <= rows; i++) {
+            m = wrap(A[i], aw, L)
+            for (j = 1; j <= m; j++) {
+                if (j == 1)
+                    printf "\033[36m%s\033[0m %s \033[1;33m%s\033[0m %s %s%s\033[0m %s \033[2m%s\033[0m %s %s", \
+                        pad(S[i], ws), d, pad(K[i], wk), d, originColor(O[i]), pad(O[i], wo), d, pad(T[i], wt), d, L[j]
+                else
+                    printf "%s %s %s %s %s %s %s %s %s", pad("", ws), d, pad("", wk), d, pad("", wo), d, pad("", wt), d, L[j]
+                if (j < m) printf "\n"
+            }
+            printf (nul ? "\001" : "\n")
+        }
     }' "$TERMINAL_CHEATSHEET_FILE"
 }
 
@@ -56,10 +85,10 @@ _terminal_cheatsheet_render() {
 _terminal_cheatsheet_fzf() {
     local picker_status=0
 
-    _terminal_cheatsheet_render | command fzf --height=100% \
+    _terminal_cheatsheet_render 1 | tr '\001' '\0' | command fzf --height=100% \
+        --read0 \
         --ansi \
         --header-lines=2 \
-        --wrap \
         --layout=reverse \
         --exact \
         --tiebreak=begin,length \

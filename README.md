@@ -93,9 +93,9 @@ set up manually if you use it. `bin/` holds small personal helpers, put on
 
 `bin/launcher` is a global command launcher: `config/launcher/commands`
 (read directly from `~/.dotfiles`, not symlinked) lists `alias|command`
-pairs, and `Ctrl+g` (zsh, works whether or not you're in tmux)
-fuzzy-picks one by alias and pastes the resolved command into the terminal
-without running it. (`prefix+g` in tmux opens lazygit.) `~/.config/launcher/commands.local` is read too if
+pairs, and `prefix+l` (tmux) fuzzy-picks one by alias and runs the resolved
+command in the current pane. (`prefix+g` in tmux opens lazygit; `prefix+l` replaces
+the default "select pane right", use the arrow keys or the mouse for that.) `~/.config/launcher/commands.local` is read too if
 present, for machine-local entries you don't want tracked.
 
 ## Luffy (local AI assistant)

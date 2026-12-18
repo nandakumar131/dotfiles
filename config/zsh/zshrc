@@ -217,18 +217,6 @@ bindkey "^u" backward-kill-line
 
 bindkey ' ' magic-space
 
-launcher-widget() {
-	local cmd
-  zle -I
-	cmd=$(launcher </dev/tty)
-	if [ -n "$cmd" ]; then
-    eval "$cmd"
-	fi
-  zle redisplay
-}
-zle -N launcher-widget
-bindkey "^g" launcher-widget
-
 bindkey -s "^f" "zi\n"
 bindkey -s "^t" "sec\n"
 

@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Global launcher: fuzzy-picks a command by alias from a predefined list
 # and prints the resolved command to stdout. Deliberately does not execute
-# anything itself - callers (the zsh Ctrl+g widget, the tmux prefix+g
-# binding) are responsible for pasting the result into the terminal so the
-# user can review/edit it before running.
+# anything itself - the caller (the tmux prefix+l
+# binding) is responsible for sending the result to the terminal.
 
 set -u
 
@@ -29,7 +28,7 @@ pick() {
     --preview 'echo {} | cut -d"|" -f2-' --preview-window 'down,1,wrap'
   )
   if [ -n "${TMUX:-}" ] && command -v fzf-tmux >/dev/null 2>&1; then
-    fzf-tmux -p 60%,20% --reverse "${opts[@]}"
+    fzf-tmux -p 60%,50% --reverse "${opts[@]}"
   else
     fzf --margin=0,40 --height 20% --reverse "${opts[@]}"
   fi

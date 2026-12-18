@@ -30,9 +30,9 @@ elif echo "$ARG" | grep -Eq '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'; 
 elif echo "$ARG" | grep -Eq '(HDFS|HINFRA|DEPENDREQ|UPA|URP|PLANPLAT|DLM|CLOUDMIG|SSD40M|TSTPGM|YARNRED|HDFSRED|SO|IAM)-(\d+)'; then
     # It's jira: Open in browser
     $Launcher "$JIRA_BASE_URL/browse/$ARG"
-# elif echo "$ARG" | grep -Eq '(#[0-9]{9})'; then
+ elif echo "$ARG" | grep -Eq '(#[0-9]{9})'; then
     # It's Incident: Open in browser
-    # $Launcher "$PAGERDUTY_BASE_URL/incidents/${ARG#\#}"
+    $Launcher "$PAGERDUTY_BASE_URL/incidents/${ARG#\#}"
 elif echo "$ARG" | grep -Eq '(#[0-9]{2})'; then
     # It's Github PR: Open in browser
     # gh pr view --web "${ARG#\#}"

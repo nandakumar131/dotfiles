@@ -51,12 +51,13 @@ Opened by `?` on an empty prompt (`lib/cheatsheet.sh`). Type to search; every ro
 | Prefix \ | Split pane horizontally (side by side) | tmux | custom |
 | Prefix - | Split pane vertically (stacked) | tmux | custom |
 | Prefix r | Reload tmux config | tmux | custom |
-| Prefix h / j / k / l | Select pane left / down / up / right; passes through to Neovim | tmux | custom |
+| Prefix h / j / k | Select pane left / down / up; passes through to Neovim | tmux | custom |
 | Prefix Ctrl-h / j / k / l | Resize pane by 5 cells (repeatable) | tmux | custom |
 | Prefix m | Zoom/unzoom current pane (repeatable) | tmux | custom |
 | Prefix / | Open this cheatsheet in a popup | tmux | custom |
 | Prefix a | Open Luffy in a popup; reattaches to the running chat if there is one | tmux + luffy | custom |
 | Luffy popup: Esc | Hide the popup but keep Luffy running in the background (`/quit` or Ctrl-d really ends it) | tmux + luffy | custom |
+| Prefix l | Launcher: fuzzy-pick a saved command and run it in the current pane | launcher | custom |
 | Prefix g | lazygit in a 90% rounded popup, in the pane's directory | tmux | custom |
 | Prefix t | sesh session/project picker (fzf-tmux popup) | tmux + sesh | custom |
 | Prefix f | tmux-fingers: hint-copy tokens on screen (also matches `HDFS-123` / `HDDS-123`) | tmux-fingers | plugin |
@@ -90,7 +91,6 @@ Opened by `?` on an empty prompt (`lib/cheatsheet.sh`). Type to search; every ro
 | Keys | Action | Tool | Origin |
 |---|---|---|---|
 | ? (empty prompt) | Open this cheatsheet | zsh widget | custom |
-| Ctrl-g | Launcher: fuzzy-pick a saved commands | launcher | custom |
 | Ctrl-f | `zi`: interactive zoxide directory jump | zsh + zoxide | override (replaces forward-char) |
 | Ctrl-t | `sec`: sesh session picker | zsh + sesh | override (replaces fzf file picker) |
 | Ctrl-e | Edit the current command in `$EDITOR` (nvim) | zsh | override (replaces end-of-line) |
@@ -184,7 +184,7 @@ Opened by `?` on an empty prompt (`lib/cheatsheet.sh`). Type to search; every ro
 | rootly / rl | Rootly CLI | rootly | custom |
 | git-log / gl | Custom git log viewer | git-log | custom |
 | router | Resolve a ticket/ID to a URL and open it (used by Alacritty Ctrl-Shift-O) | router | custom |
-| launcher | fzf command picker behind Ctrl-g | `launcher` | custom |
+| launcher | fzf command picker behind tmux Prefix l | `launcher` | custom |
 | todo | Task lists from the Obsidian vault | todo | custom |
 | lask question | Same as Alt-Enter, typed by hand: `lask why is my disk full` | zsh + luffy | custom |
 | lview [file] | View the latest (or a given) Luffy answer | zsh + luffy | custom |
