@@ -87,16 +87,14 @@ seeds `tldr`'s cache.
 
 `config/sketchybar/*` is macOS-only and not installed/linked automatically -
 set up manually if you use it. `bin/` holds small personal helpers, put on
-`PATH` by `zshrc`: `jira` (`ji`), `pagerduty` (`pd`), `rootly` (`rl`),
-`git-log` (`gl`), `todo` (`today`/`review`/`inprogress`/`todo` aliases),
+`PATH` by `zshrc`: `jira`, `pagerduty`, `rootly`,
+`git-log`, `todo` (`today`/`review`/`inprogress`/`todo` aliases),
 `router` (opens ticket IDs from Alacritty), `launcher`, and `luffy`.
 
 `bin/launcher` is a global command launcher: `config/launcher/commands`
 (read directly from `~/.dotfiles`, not symlinked) lists `alias|command`
-pairs, and `prefix+l` (tmux) fuzzy-picks one by alias and runs the resolved
-command in the current pane. (`prefix+g` in tmux opens lazygit; `prefix+l` replaces
-the default "select pane right", use the arrow keys or the mouse for that.) `~/.config/launcher/commands.local` is read too if
-present, for machine-local entries you don't want tracked.
+pairs, and `prefix+Space` (tmux) fuzzy-picks one by alias and runs the resolved
+command in the current pane. (`prefix+g` in tmux opens lazygit.)
 
 ## Luffy (local AI assistant)
 
@@ -118,11 +116,6 @@ all of them with fzf. `luffy-questions` lists what is still being answered or re
 viewed yet (`-a` includes viewed ones). Answers are saved as Markdown in `~/.local/share/luffy/answers/`; a file
 only appears once the answer is complete. Ollama serves one request at a time with this model,
 so overlapping questions queue.
-
-**Sentence to command:** type what you want (`find files over 100MB`), press `Ctrl-x a`, and
-the line is replaced by a command to review. It is never run for you, `Ctrl-_` restores your
-sentence, and risky commands (`rm`, `sudo`, `dd`, pipes into a shell, ...) get a warning. This
-uses `luffy --command`: no tools or notes, so it is much faster than a normal question.
 
 **Prompt colours:** zsh-syntax-highlighting would paint a question like `what is raft` as an
 error. A small extra highlighter tints lines that look like questions (they start with

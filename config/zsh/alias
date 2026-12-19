@@ -1,9 +1,5 @@
 
 alias reload!='. ~/.zshrc'
-alias ji="${HOME}/.dotfiles/bin/jira"
-alias pd="${HOME}/.dotfiles/bin/pagerduty"
-alias rl="${HOME}/.dotfiles/bin/rootly"
-alias gl="${HOME}/.dotfiles/bin/git-log"
 alias dotup="(cd ${HOME}/.dotfiles && git pull && ./install.sh)"
 
 command -v nvim >/dev/null 2>&1 && alias vi='nvim'
@@ -16,9 +12,6 @@ if command -v lsd >/dev/null 2>&1; then
   alias tree='lsd --tree'
 fi
 
-if command -v zoxide >/dev/null 2>&1; then
-  alias goto='z'
-fi
 
 if command -v walk >/dev/null 2>&1; then
   alias lk='walk --icons'

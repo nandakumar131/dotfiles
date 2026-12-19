@@ -195,10 +195,6 @@ select-word-style bash
 
 zstyle ':zle:transpose-words' word-style shell
 
-autoload -Uz replace-argument
-zle -N replace-argument
-bindkey '^Xr' replace-argument
-
 # cd preview
 # zstyle ':completion:*:descriptions' format '[%d]'
 # zstyle ':fzf-tab:complete:cd:*' fzf-preview \
@@ -207,7 +203,7 @@ bindkey '^Xr' replace-argument
 # keybindings
 bindkey -e
 bindkey '^ ' forward-word
-bindkey '^e' edit-command-line
+bindkey '^x^e' edit-command-line
 
 bindkey "^[[A" history-search-backward
 bindkey "^[[B" history-search-forward
@@ -216,9 +212,6 @@ bindkey "^[[B" history-search-forward
 bindkey "^u" backward-kill-line
 
 bindkey ' ' magic-space
-
-bindkey -s "^f" "zi\n"
-bindkey -s "^t" "sec\n"
 
 #THIS MUST BE AT THE END OF THE FILE FOR SDKMAN TO WORK!!!
 export SDKMAN_DIR="$HOME/.sdkman"

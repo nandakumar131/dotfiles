@@ -6,41 +6,46 @@ rtmux() {
   esac
 }
 
-e() {
-  local file
-  file=$(fd --type f --hidden --exclude .git | fzf --query="$1" --select-1 --exit-0 --preview 'bat --style=numbers --color=always --line-range :50 {} 2>/dev/null || cat {}')
-  [[ -n "$file" ]] && ${EDITOR:-vim} "$file"
+# Read a line in zle's message area (below the prompt) so the prompt is never
+# redrawn. Result in $REPLY. Enter accepts; Esc, Ctrl-C and Ctrl-D cancel (status 1).
+_inline_replace_read() {
+    setopt localtraps
+    trap 'return 1' INT   # Ctrl-C cancels instead of aborting the whole line
+    local label=$1 str="" key
+    while true; do
+        zle -R "$label$str"
+        read -k 1 -s key </dev/tty || return 1
+        case $key in
+            $'\n'|$'\r') break ;;
+            $'\x7f'|$'\b') str=${str%?} ;;
+            $'\x1b'|$'\x03'|$'\x04') return 1 ;;
+            *) str+=$key ;;
+        esac
+    done
+    REPLY=$str
 }
 
-# Replace all occurrences of $1 with $2 in the previous command, print, and run
-r() {
-    local cmd
-    cmd=$(fc -ln -1 | sed -e 's/^[[:space:]]*//' -e "s|$1|$2|g")
-    print -P "%F{#cba6f7}-❯ $cmd%f"
-    print -s "$cmd"
-    eval "$cmd"
-}
-
-# Interactive find-and-replace on the current command line
+# Interactive find-and-replace on the current command line.
 inline-replace() {
     local find_str replace_str
     # Temporarily disable autosuggestions while reading input
     (( $+functions[_zsh_autosuggest_disable] )) && _zsh_autosuggest_disable
-
-    zle -I
-    printf "\033[38;2;203;166;247mReplace:\033[0m " >/dev/tty
-    read -r find_str </dev/tty
-    if [[ -n "$find_str" ]]; then
-        printf "\033[38;2;203;166;247mWith:\033[0m " >/dev/tty
-        read -r replace_str </dev/tty
+    {
+        _inline_replace_read "Replace: " || return 0
+        find_str=$REPLY
+        [[ -n $find_str ]] || return 0
+        _inline_replace_read "Replace '$find_str' with: " || return 0
+        replace_str=$REPLY
         BUFFER="${BUFFER//${find_str}/${replace_str}}"
         CURSOR=${#BUFFER}
-    fi
-
-    (( $+functions[_zsh_autosuggest_enable] )) && _zsh_autosuggest_enable
-    zle redisplay
+    } always {
+        TRY_BLOCK_ERROR=0
+        (( $+functions[_zsh_autosuggest_enable] )) && _zsh_autosuggest_enable
+        zle -M ""
+        zle redisplay
+    }
 }
 zle -N inline-replace
-bindkey '^[r' inline-replace
-bindkey '®' inline-replace
+bindkey -M emacs '^[r' inline-replace
+bindkey -M emacs '®' inline-replace
 

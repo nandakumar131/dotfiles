@@ -12,11 +12,6 @@
 #               Enter or Ctrl-C during the wait gives the prompt back; Luffy
 #               keeps working. Keys typed meanwhile are kept for the next prompt.
 #   Alt-a       view the latest answer (tmux popup, or a pager outside tmux).
-#   Ctrl-x a    turn what you typed into a shell command: describe what you want
-#               ("find files over 100MB"), press Ctrl-x a, and the line is
-#               replaced by a command to review. It is never run for you; undo
-#               (Ctrl-_) brings your sentence back. Commands that look risky
-#               (rm -rf, sudo, dd, ...) get a warning. Any key cancels the wait.
 #
 #   lask <question>   same as Alt-Enter, from a script or by hand
 #   lview [file]      view an answer (default: the latest)
@@ -366,82 +361,6 @@ luffy-ask-widget() {
     _luffy_defer "ask"$'\t'"$question" "$question"
 }
 
-# Natural language -> command. Replaces the line with a suggested command and
-# leaves running it (or not) to you. Uses `luffy --command`: no tools, no notes.
-luffy-cmd-widget() {
-    local request=$BUFFER
-    request=${request##[[:space:]]#}
-    request=${request%%[[:space:]]#}
-    [[ -z $request ]] && return 0
-    if [[ ! -x $LUFFY_BIN ]]; then
-        zle -M "luffy: $LUFFY_BIN not found"
-        return 1
-    fi
-
-    local out err fd
-    out=$(command mktemp "${TMPDIR:-/tmp}/luffy-cmd.XXXXXX") || return 1
-    err="$out.err"
-    exec {fd}< <(
-        trap '' INT
-        "$LUFFY_BIN" -p "$request" --command --no-stdin </dev/null >"$out" 2>"$err"
-        print -r -- $?
-    )
-
-    local -a frames=( '⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏' )
-    local i rc="" key="" finished=0 cancelled=0
-    for (( i = 0; i < 600; i++ )); do
-        zle -M "${frames[i % 10 + 1]} Luffy is writing a command…  (any key cancels)"
-        zle -R
-        if (( $+builtins[zselect] )); then
-            zselect -t 10 -r $fd 2>/dev/null && { finished=1; break; }
-        else
-            read -t 0.1 -r -u $fd rc && { finished=1; break; }
-        fi
-        if read -t 0.02 -k 1 key 2>/dev/null; then
-            zle -U -- "$key"
-            cancelled=1
-            break
-        fi
-    done
-
-    local cmd="" msg=""
-    if (( finished )); then
-        [[ -z $rc ]] && read -r -u $fd rc
-        cmd=$(<"$out")
-        if [[ $rc != 0 || -z $cmd ]]; then
-            msg="luffy: no command (${$(head -1 "$err" 2>/dev/null):-the model returned nothing})"
-            cmd=""
-        fi
-    fi
-    exec {fd}<&-
-    command rm -f "$out" "$err"
-
-    if (( cancelled )); then
-        zle -M "luffy: cancelled"
-        return 0
-    fi
-    if [[ -z $cmd ]]; then
-        zle -M "${msg:-luffy: timed out}"
-        return 0
-    fi
-    if [[ $cmd == '# '* ]]; then
-        zle -M "Luffy: ${cmd#\# }"    # "can't be done with a shell command": leave the line alone
-        return 0
-    fi
-
-    BUFFER=$cmd
-    CURSOR=$#BUFFER
-    # Flag commands that delete, escalate, overwrite devices or pipe into a shell.
-    local danger_re='(^|[;&|[:space:](])(rm|sudo|mkfs[.[:alnum:]]*|shred|truncate)([[:space:]]|$)'
-    danger_re+='|dd[[:space:]]+(if|of)=|>[[:space:]]*/dev/(r?disk|sd|nvme|hd|mmcblk|sr)|chmod[[:space:]]+-R|chown[[:space:]]+-R'
-    danger_re+='|git[[:space:]]+(push|reset[[:space:]]+--hard)|--force|\|[[:space:]]*(sh|bash|zsh)([[:space:]]|$)'
-    if [[ $cmd =~ $danger_re ]]; then
-        zle -M "⚠ Review before running: this command looks destructive.  (Ctrl-_ restores your sentence)"
-    else
-        zle -M "Review, edit, then Enter to run.  (Ctrl-_ restores your sentence)"
-    fi
-}
-
 luffy-view-widget() {
     if ! _luffy_latest; then
         zle -M "luffy: no saved answers yet (Alt-Enter asks one)"
@@ -513,8 +432,6 @@ fi
 if [[ -o interactive && -o zle && -x $LUFFY_BIN ]]; then
     zle -N luffy-ask-widget
     zle -N luffy-view-widget
-    zle -N luffy-cmd-widget
     bindkey -M emacs '^[^M' luffy-ask-widget    # Alt-Enter (Option-Enter)
     bindkey -M emacs '^[a'  luffy-view-widget   # Alt-a (replaces accept-and-hold)
-    bindkey -M emacs '^Xa'  luffy-cmd-widget    # Ctrl-x a: sentence -> command
 fi
