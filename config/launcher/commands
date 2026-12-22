@@ -3,9 +3,12 @@
 # current tmux pane and run (Prefix Space) when selected. Lines starting with # are ignored.
 # The alias must not contain a literal "|" - the command can. Icons are
 # just plain characters at the start of the alias - add your own to taste.
+# Start a line with "@<tool> " to list it only when that tool is installed.
 
- my jiras|jira list --mine
- open jira|jira open
+@luffy 🔭 lookout (daily dashboard) |lookout
+@luffy 🧭 repo brief |repo-brief
+@luffy 🔎 review my changes |lreview
+@luffy ✍ commit message (staged) |lcommit
  jira dashboard|jira list
  open pagerduty|pagerduty open --urgency high
  on-call who|pagerduty oncall

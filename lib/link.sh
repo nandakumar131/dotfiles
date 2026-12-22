@@ -21,6 +21,7 @@ LINK_SRC=(
 	"config/nvim/lua/plugins/colorscheme.lua"
 	"config/lsd"
 	"config/lazygit/config.yml"
+	"config/luffy/luffy.toml"
 )
 LINK_DEST=(
 	"${HOME}/.zshrc"
@@ -35,6 +36,7 @@ LINK_DEST=(
 	"${HOME}/.config/nvim/lua/plugins/colorscheme.lua"
 	"${HOME}/.config/lsd"
 	"${HOME}/.config/lazygit/config.yml"
+	"${HOME}/.config/luffy/luffy.toml"
 )
 LINK_CHECK=(
 	"always"
@@ -49,6 +51,7 @@ LINK_CHECK=(
 	"bin:nvim"
 	"bin:lsd"
 	"bin:lazygit"
+	"bin:luffy"
 )
 
 # requirement_met <check> - true if the tool a config depends on is installed.

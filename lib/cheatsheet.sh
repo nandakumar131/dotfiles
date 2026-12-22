@@ -10,7 +10,9 @@ _terminal_cheatsheet_render() {
     local cols=${TERMINAL_CHEATSHEET_COLS:-}
     [[ -n $cols ]] || cols=$({ command stty size </dev/tty } 2>/dev/null | awk '{print $2}')
     [[ $cols == <-> ]] || cols=${COLUMNS:-120}
-    awk -v cols="$cols" -v nul="${1:-0}" '
+    local have_luffy=0
+    (( $+commands[luffy] )) && have_luffy=1
+    awk -v cols="$cols" -v nul="${1:-0}" -v have_luffy="$have_luffy" '
     function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
     function clean(s) { gsub(/`/, "", s); gsub(/\*\*/, "", s); return trim(s) }
     function wrap(s, w, out,   n, words, i, line, m) {
@@ -41,6 +43,7 @@ _terminal_cheatsheet_render() {
         n = split($0, c, "|")
         k = clean(c[2]); a = clean(c[3]); t = clean(c[4]); o = clean(c[5])
         if (k == "") next
+        if (!have_luffy && t ~ /luffy/) next      # optional dependency not installed
         if (match(o, / \(.*\)$/)) { a = a " " substr(o, RSTART + 1); o = substr(o, 1, RSTART - 1) }
         rows++; S[rows] = section; K[rows] = k; O[rows] = o; T[rows] = t; A[rows] = a
         if (length(section) > ws) ws = length(section)

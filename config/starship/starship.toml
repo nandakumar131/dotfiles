@@ -11,9 +11,17 @@ add_newline = true
 # $character"""
 
 format = """
-╭─ ${custom.char}  ${directory} ${git_branch}
+╭─ ${custom.char}  ${directory} ${git_branch}${env_var.LUFFY_STATE}
 ╰─${character}
 """
+
+# Luffy indicator ("luffy ⏳" while a background ask runs, "luffy ✔" when an answer
+# is waiting). LUFFY_STATE is only ever set by lib/luffy.sh, which the shell loads
+# only when luffy is installed; without it this module renders nothing.
+[env_var.LUFFY_STATE]
+variable = "LUFFY_STATE"
+format = " [$env_value]($style)"
+style = "dimmed cyan"
 
 [custom.char]
 disabled = false

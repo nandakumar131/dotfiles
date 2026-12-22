@@ -10,3 +10,4 @@ sdkman|all|~/.sdkman|-|curl -s "https://get.sdkman.io" | bash
 starship|apt,dnf,zypper,apk,unknown|-|starship|curl -sS https://starship.rs/install.sh | sh -s -- --yes
 atuin|apt,dnf,pacman,zypper,apk,unknown|-|atuin|curl --proto '=https' --tlsv1.2 -LsSf https://setup.atuin.sh | sh
 yq|apt,dnf,zypper,apk,unknown|-|yq|arch=$(uname -m); [ "$arch" = x86_64 ] && arch=amd64; [ "$arch" = aarch64 ] && arch=arm64; sudo curl -fsSL "https://github.com/mikefarah/yq/releases/latest/download/yq_linux_${arch}" -o /usr/bin/yq && sudo chmod +x /usr/bin/yq
+luffy|all|-|luffy|curl -fsSL https://raw.githubusercontent.com/nandakumar131/luffy/main/install.sh | bash

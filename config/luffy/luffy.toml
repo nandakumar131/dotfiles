@@ -1,0 +1,202 @@
+[ollama]
+host = "http://127.0.0.1:11434"
+
+[models]
+chat = "qwen3.8:27b"
+embedding = "qwen3-embedding:0.6b"
+# Optional small model for one-line jobs (--command, --suggest); empty = use chat.
+fast = "qwen3:4b-instruct"
+
+[generation]
+context_length = 16384
+temperature = 0.2
+think = false
+# How long Ollama keeps a model loaded after a request.
+keep_alive = "30m"
+
+[agent]
+max_tool_rounds = 8
+
+[tools]
+timeout = 15
+
+[code]
+enabled = true
+extra_roots = []
+
+[session]
+enabled = true
+idle_seconds = 7200
+max_messages = 12
+max_chars = 12000
+keep_days = 7
+
+[context]
+enabled = true
+max_age = 1800
+screen_lines = 60
+max_screen_chars = 4000
+
+[notes]
+enabled = true
+paths = [
+    "~/Uber/vault"
+]
+extensions = [".md"]
+exclude_dirs = [
+    ".obsidian",
+    ".trash",
+    ".git",
+    "Templates",
+    "Attachments"
+]
+exclude_files = [
+    ".DS_Store"
+]
+exclude_patterns = [
+    "*.canvas",
+    "*.excalidraw.md"
+]
+index_path = "~/.local/share/luffy/notes.db"
+chunk_max_chars = 4000
+search_limit = 6
+sync_on_startup = true
+
+[[scripts]]
+name = "system_info"
+command = ["/usr/bin/uname", "-a"]
+description = """
+Get information about the operating system and kernel of this machine.
+Use this when asked about the current machine, OS, architecture, or kernel.
+"""
+
+[[scripts]]
+name = "date_time"
+command = ["/bin/date"]
+description = """
+Get current date and time. 
+Use this when asked about the current date or time.
+"""
+
+[[scripts]]
+name = "todo"
+command = ["~/.dotfiles/bin/todo"]
+description = """
+Get todo items. 
+Use this when asked about todo items.
+This will return all the todo items if no argument is provided.
+Use today as argument when asked about today work or todo items.
+Use review as argument when asked about items to review.
+Use inprogress as argument when asked about inprogress items or current tasks.
+"""
+[[scripts.arguments]]
+name = "tag"
+type = "string"
+description = "filter"
+required = false
+
+[[scripts]]
+name = "pagerduty"
+command = ["~/.dotfiles/bin/pagerduty"]
+enabled=false
+timeout = 30
+description = """
+Get details on pagerduty.
+Use this when asked about current oncall, alert list or open alerts.
+Use oncall as argument when asked about who is oncall.
+Use list as argument when asked about alert list or open alerts.
+Filter and show only high severity alerts by default, unless explicity asked skip low severity alerts.
+"""
+[[scripts.arguments]]
+name = "arg"
+type = "string"
+description = "sub-commands"
+required = true
+
+[[scripts]]
+name = "rootly"
+command = ["~/.dotfiles/bin/rootly"]
+timeout = 30
+description = """
+Get details on oncall alerts.
+Use this when asked about current oncall, alert list or open alerts.
+Use oncall as argument when asked about who is oncall.
+Use list as argument when asked about alert list or open alerts.
+Filter and show only high severity alerts by default, unless explicity asked skip low severity alerts.
+"""
+[[scripts.arguments]]
+name = "arg"
+type = "string"
+description = "sub-commands"
+required = true
+
+[[scripts]]
+name = "jira"
+command = ["~/.dotfiles/bin/jira"]
+timeout = 30
+description = """
+Get list of jiras assigned.
+Use this when asked about jira list, open jiras.
+The first argument is always list.
+Pass the member or user name as value to --member option.
+For my jiras use --member value as me
+"""
+[[scripts.arguments]]
+name = "list"
+type = "string"
+description = "List open jiras"
+required = true
+enum = ["list"]
+[[scripts.arguments]]
+name = "member"
+type = "string"
+description = "Owner name"
+required = true
+flag = "--member"
+
+[[scripts]]
+name = "shell_history"
+command = ["~/.dotfiles/bin/atuin-history"]
+timeout = 15
+description = """
+Search the user's shell command history (atuin), newest first.
+Use this when asked what command they ran, how they did something before, what failed recently, or what they did in a project or on a day.
+query matches the command text. Use after/before for times like "yesterday" or "2 days ago", cwd for a directory, failed for commands that exited non-zero.
+Each line is: time | exit code | directory | command.
+"""
+[[scripts.arguments]]
+name = "query"
+type = "string"
+description = "Text to look for in the command (omit to list recent commands)"
+required = false
+flag = "--query"
+[[scripts.arguments]]
+name = "cwd"
+type = "string"
+description = "Only commands run in this directory"
+required = false
+flag = "--cwd"
+[[scripts.arguments]]
+name = "after"
+type = "string"
+description = "Only commands after this time, e.g. yesterday or 2 days ago"
+required = false
+flag = "--after"
+[[scripts.arguments]]
+name = "before"
+type = "string"
+description = "Only commands before this time"
+required = false
+flag = "--before"
+[[scripts.arguments]]
+name = "failed"
+type = "boolean"
+description = "Only commands that failed (non-zero exit)"
+required = false
+flag = "--failed"
+[[scripts.arguments]]
+name = "limit"
+type = "integer"
+description = "How many commands (default 25, at most 100)"
+required = false
+flag = "--limit"

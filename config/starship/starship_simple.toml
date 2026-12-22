@@ -2,7 +2,7 @@
 # Prompt
 
 format = """
-[╭─](white)$username$hostname in $directory$package$java$python$git_branch$battery$cmd_duration
+[╭─](white)$username$hostname in $directory$package$java$python$git_branch$battery$cmd_duration${env_var.LUFFY_STATE}
 [╰──](white)$character
 """
 add_newline = false
@@ -39,3 +39,10 @@ disabled = true
 [cmd_duration]
 disabled = true
 
+# Luffy indicator ("luffy ⏳" while a background ask runs, "luffy ✔" when an answer
+# is waiting). LUFFY_STATE is only ever set by lib/luffy.sh, which the shell loads
+# only when luffy is installed; without it this module renders nothing.
+[env_var.LUFFY_STATE]
+variable = "LUFFY_STATE"
+format = " [$env_value]($style)"
+style = "dimmed cyan"

@@ -45,7 +45,7 @@ cheatsheet:
 	@bad=$$(awk '/^\|/ && !/^\|[-| ]+\|$$/ { if (gsub(/\|/, "|") != 5) print NR": "$$0 }' lib/docs/cheatsheet.md); \
 	if [ -n "$$bad" ]; then echo "   rows without 4 columns:"; echo "$$bad"; exit 1; fi
 
-# Behaviour tests for lib/luffy.sh (prompt highlighter, luffy-questions, ...).
+# Behaviour tests for lib/luffy.sh (prompt highlighter, ...).
 tests:
 	@echo "==> zsh tests"
 	@for t in tests/*.zsh; do zsh $$t || exit 1; done

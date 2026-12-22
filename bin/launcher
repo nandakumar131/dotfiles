@@ -34,7 +34,24 @@ pick() {
   fi
 }
 
-selected=$(cat "$COMMANDS_FILE" "$LOCAL_COMMANDS_FILE" 2>/dev/null | grep -Ev '^[[:space:]]*(#|$)' | pick)
+# An entry starting with "@<tool> " is listed only when <tool> is installed, and
+# the prefix is dropped (e.g. "@luffy ☀ lookout |lookout").
+available() {
+  local line tool
+  while IFS= read -r line; do
+    case "$line" in
+      @*)
+        tool=${line%% *}
+        tool=${tool#@}
+        command -v "$tool" >/dev/null 2>&1 || continue
+        line=${line#* }
+        ;;
+    esac
+    printf '%s\n' "$line"
+  done
+}
+
+selected=$(cat "$COMMANDS_FILE" "$LOCAL_COMMANDS_FILE" 2>/dev/null | grep -Ev '^[[:space:]]*(#|$)' | available | pick)
 [ -n "$selected" ] || exit 0
 
 printf '%s\n' "${selected#*|}"

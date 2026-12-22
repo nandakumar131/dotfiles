@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# repo-brief: where you are in this git repository at a glance: branch, changes,
+# commits, branches, your pull requests and the todos that mention it.
+# Started from the launcher (Prefix Space). The work is in lib/repobrief.py.
+#   repo-brief          the dashboard
+#   repo-brief --note   plus a note from Luffy on where you left off
+
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  dir="$(cd "$(dirname "$src")" && pwd)"
+  src="$(readlink "$src")"
+  case "$src" in /*) ;; *) src="$dir/$src" ;; esac
+done
+root="$(cd "$(dirname "$src")/.." && pwd)"
+
+LUFFY="${LUFFY_BIN:-$(command -v luffy || true)}"
+if [ -z "$LUFFY" ]; then
+  echo "repo-brief: luffy is not installed (run ~/.dotfiles/install.sh)" >&2
+  exit 127
+fi
+export LUFFY_BIN="$LUFFY"
+
+# Luffy's own Python already has `rich`; its launcher's first line names it.
+py="$(head -n 1 "$LUFFY" | sed -n 's/^#![[:space:]]*//p')"
+if [ ! -x "${py%% *}" ] || ! "${py%% *}" -c 'import rich' 2>/dev/null; then
+  py="python3"
+  "$py" -c 'import rich' 2>/dev/null || { echo "repo-brief: needs Python with 'rich' (it ships with Luffy)" >&2; exit 1; }
+fi
+
+exec ${py%% *} "$root/lib/repobrief.py" "$@"

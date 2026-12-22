@@ -613,6 +613,10 @@ pick_issue_key() {
   local jql=$1
   local tmp_file issues
 
+  # The picker needs a terminal. Callers without one (scripts, Luffy's jira tool)
+  # must pass an issue key instead of waiting forever on a prompt.
+  [[ -t 0 ]] || fail 'No terminal for the interactive picker; pass an issue key'
+
   tmp_file=$(mktemp "${TMPDIR:-/tmp}/jira-picker.XXXXXX") || fail 'Unable to create temporary file'
   run_with_spinner 'Fetching Jira issues…' fetch_issues "$jql" "$tmp_file" || fail 'Jira search failed'
 

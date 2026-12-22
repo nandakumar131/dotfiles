@@ -30,7 +30,6 @@ To hide a section, add `<!-- disabled -->` to its `##` heading.
 | Prefix r | Reload config | tmux | custom |
 | Prefix / | Cheatsheet popup | tmux | custom |
 | Prefix Space | Launcher: pick a saved command and run it | launcher | custom |
-| Prefix a | Luffy chat popup (Esc hides, keeps running) | tmux + luffy | custom |
 | Prefix g | lazygit popup | tmux | custom |
 | Prefix t | sesh session picker | tmux + sesh | custom |
 | Prefix y | Copy current command line | tmux-yank | plugin |
@@ -62,7 +61,7 @@ To hide a section, add `<!-- disabled -->` to its `##` heading.
 | Ctrl-x Ctrl-e | Edit command in `$EDITOR` | zsh | custom |
 | Ctrl-u | Kill to start of line | zsh | override |
 | Alt-r | Find/replace in the command line | zsh | custom |
-| Alt-Enter | Ask Luffy what you typed | zsh + luffy | custom |
+| Alt-Enter | Ask Luffy what you typed; while it works Enter = background, Ctrl-C = cancel (empty line after a failure: why it failed) | zsh + luffy | custom |
 | Alt-a | View latest Luffy answer | zsh + luffy | override |
 | Space | Expand `!!`, `!$` as you type | zsh | custom |
 | Esc then q | Shelve command, restored after the next one | zsh | builtin |
@@ -114,10 +113,16 @@ To hide a section, add `<!-- disabled -->` to its `##` heading.
 | jira / pagerduty / rootly | Service CLIs | bin | custom |
 | git-log | Custom git log viewer | git-log | custom |
 | todo | Task lists from the Obsidian vault | todo | custom |
+| lookout | Daily dashboard: tasks, on-call, alerts, Jiras + Luffy's note (`--no-note` skips it) | luffy | custom |
+| repo-brief | This repo at a glance: branch, changes, commits, PRs, todos (`--note` adds Luffy's) | luffy | custom |
+| lcommit | Luffy drafts a commit message for staged changes; your editor confirms | luffy | custom |
+| lreview | Luffy reviews uncommitted changes (`--staged`, or `lreview main` for the branch) | luffy | custom |
 | router | Open a ticket/ID as a URL | router | custom |
 | launcher | Command picker behind `Prefix Space` | launcher | custom |
 | luffy | Local AI assistant: chat, or `luffy -p "question"` (stdin becomes context) | luffy | custom |
-| lask / lview / luffy-questions / luffy-answers | Ask, view latest answer, list pending, browse all | luffy | custom |
+| luffy --doctor | Check install, config, Ollama, models, tools and notes; exit 1 on failures | luffy | custom |
+| atuin-history | Search shell history: `--query --cwd --after --failed` (also Luffy's shell_history tool) | atuin | custom |
+| lask / lview / lreset / luffy-answers | Ask, view latest answer, clear this session's context, browse all answers | luffy | custom |
 
 ## Neovim  `config/nvim/lua/config/keymaps.lua`  (LazyVim)
 

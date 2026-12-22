@@ -62,6 +62,7 @@ once the app is present (see below).
 | `config/starship/starship.toml` | `~/.config/starship.toml` |
 | `config/lsd`           | `~/.config/lsd`               |
 | `config/lazygit/config.yml` | `~/.config/lazygit/config.yml` |
+| `config/luffy/luffy.toml` | `~/.config/luffy/luffy.toml` (only if `luffy` is installed) |
 
 Each config only gets symlinked if its tool is actually installed (`lib/link.sh`
 checks a binary, or - for GUI apps with no CLI, like Karabiner-Elements - the
@@ -88,7 +89,7 @@ seeds `tldr`'s cache.
 `config/sketchybar/*` is macOS-only and not installed/linked automatically -
 set up manually if you use it. `bin/` holds small personal helpers, put on
 `PATH` by `zshrc`: `jira`, `pagerduty`, `rootly`,
-`git-log`, `todo` (`today`/`review`/`inprogress`/`todo` aliases),
+`git-log`, `lookout` (a dashboard of your tasks, on-call, alerts and Jiras with a short note from Luffy; `--no-note` skips the note; also in the launcher), `todo` (`today`/`review`/`inprogress`/`todo` aliases),
 `router` (opens ticket IDs from Alacritty), `launcher`, and `luffy`.
 
 `bin/launcher` is a global command launcher: `config/launcher/commands`
@@ -98,33 +99,101 @@ command in the current pane. (`prefix+g` in tmux opens lazygit.)
 
 ## Luffy (local AI assistant)
 
-`bin/luffy` runs the [Luffy](~/Codebase/luffy) assistant (Ollama-backed) from any
-directory by calling its venv directly, so there is nothing to activate; set
-`LUFFY_HOME` if the checkout lives elsewhere. `prefix+a` in tmux opens it in a popup.
+Luffy lives in its own repo (`nandakumar131/luffy`) and the dotfiles work without it: when `luffy`
+isn't on `PATH`, none of its shell hooks, widgets or key bindings are loaded, and the launcher and
+cheatsheet hide the entries that need it. `./install.sh` installs it by running Luffy's public
+installer (`curl -fsSL https://raw.githubusercontent.com/nandakumar131/luffy/main/install.sh | bash`),
+which sets up a private virtualenv and links `luffy` into `~/.local/bin` on macOS and Linux
+(Python 3.11+). Open a new shell (or run `reload!`) afterwards to load the integration.
+`./doctor.sh` reports whether it is installed.
+
+To work on Luffy itself, clone its repo, change the code and run its `./install.sh` from the clone
+(editable install). See the Luffy README for updating.
+
+**Config:** my Luffy config lives here, in `config/luffy/luffy.toml` (models, the tools that wrap
+`bin/todo`, `bin/jira`, `bin/rootly` and `bin/atuin-history`, the notes folder), and `./install.sh` links it
+to `~/.config/luffy/luffy.toml` once `luffy` is installed. Luffy's own repo only ships a generic default
+(`config/luffy.toml` there), which its installer copies into place when no config exists yet; on a fresh
+machine the link step then backs that copy up as `luffy.toml.backup-<time>` and replaces it with the link.
+Luffy reads the config on every run, so edits here apply to the next command. Machine-specific values
+(for example the notes folder in `[notes] paths`) are plain edits to this file.
+
 **Ask without leaving the prompt:** type a question and press `Alt-Enter` (Option-Enter)
 instead of Enter. Plain Enter still runs your line as a shell command. Your question stays on the
 prompt line as you typed it but is never executed (no `lask ...` line): the ask runs just before the
 next prompt, so the prompt you were at stays on screen above the output. The question is the first line of the answer, and
 `lask '<question>'` is saved in history so Up + Enter re-asks. A spinner showing a short version
-of the question runs for up to 30 seconds (`LUFFY_ASK_WAIT`, in tenths of a second): if Luffy
-answers in time the answer is printed. `Enter` or `Ctrl-C` during the wait gives the prompt back
-and Luffy keeps working (text you type meanwhile is kept for the next prompt); the same happens
-after 30 seconds. Either way a notice (plus a tmux status message) appears when it is done.
+of the question runs until Luffy answers, then the answer is printed; there is no time limit.
+While it waits, `Enter` sends the request to the background (you get the prompt back, and a notice
+plus a tmux status message appears when it is done) and `Ctrl-C` cancels the request. Text you type
+meanwhile is kept for the next prompt.
 `Alt-a` shows the latest answer (a tmux
 popup, or a pager outside tmux), `lview` does the same by hand, and `luffy-answers` browses
-all of them with fzf. `luffy-questions` lists what is still being answered or ready but not
-viewed yet (`-a` includes viewed ones). Answers are saved as Markdown in `~/.local/share/luffy/answers/`; a file
+all of them with fzf. Answers are saved as Markdown in `~/.local/share/luffy/answers/<session>/` (per terminal session, so `Alt-a` and `luffy-answers` only show this session's); a file
 only appears once the answer is complete. Ollama serves one request at a time with this model,
 so overlapping questions queue.
+
+**Terminal awareness:** before every prompt `lib/luffy.sh` writes a small state file
+(`~/.cache/luffy/context.<session>.<pane>`: directory, last command, exit status, duration, tmux pane), and Luffy adds
+git state and the pane's recent output when it answers, so `Alt-Enter` on an empty line after a
+failed command asks "why did that fail?" with nothing to copy. A failed command also prints a faint
+`↳ exit N · Alt-Enter asks Luffy why` line (not for Ctrl-C, `grep`/`diff`/`test` and similar).
+A mistyped command gets `did you mean: ...` (fuzzy match, no model) or an install hint from the model
+(waits at most 3 seconds), and a "command" that is clearly a question (`how do I undo a commit`)
+is asked to Luffy instead of printing "command not found". Switches: `LUFFY_HINT=0`,
+`LUFFY_SUGGEST=0`, `LUFFY_NOT_FOUND_ASK=0`, `LUFFY_WARMUP=fast|all|off`. Models are kept loaded for
+30 minutes (`keep_alive`), and a new shell preloads `models.fast` (`qwen3:4b-instruct` here; a small model
+makes the install hints instant).
+
+**One assistant per terminal session:** `Alt-Enter` is the way to talk to Luffy, and it remembers
+the conversation, so a follow-up works (`what is raft`, then `how is it different from paxos`).
+The memory is tied to the tmux session (the tty outside tmux) and kept on disk, so it is shared by
+every pane of that session and survives restarts; it expires after 2 hours idle, and `lreset`
+clears it by hand (the conversation and this pane's terminal snapshot; saved answers stay).
+`luffy --context` shows what Luffy currently holds for this pane and session. What the terminal looks like (last command, status, pane output) is kept per
+pane, so "why did that fail?" is about the pane you are in. Typing `luffy` in a pane gives an
+interactive chat that continues the same conversation.
+
+**Ask about the code you are in:** `cd` into a project and `Alt-Enter` a question about it
+("how does the retry logic work?"). Luffy lists, searches and reads files in the project (the git
+root of the pane's directory) and answers with `path:line` references. It is read-only, skips
+secrets and ignored files, and takes a few minutes on the 27B model; you get your prompt back and a
+notice meanwhile. Details in the Luffy README ("Codebase tools").
+
+**Git helpers and the repo brief:** `lcommit` has Luffy read your staged diff and the repo's recent
+commit subjects, then drafts a message in the same style and opens it in your editor (`git commit -e`),
+so nothing is committed until you save; `lcommit --print` only prints it. `lreview` reviews your
+uncommitted changes (`--staged`, or `lreview main` for this branch against `main`) and lists real
+problems with `file:line` and a fix. `repo-brief` is a `lookout`-style dashboard of the repository you
+are in (branch and upstream, staged/modified/untracked counts, recent commits, branches, your open
+pull requests through `gh`, and todos that mention the repo's name); `repo-brief --note` adds a
+two-sentence "where you left off" from Luffy. All three are in the launcher. They share the drawing
+code in `lib/dash.py` with `lookout` and the spinner in `lib/ask.sh`.
+
+**Manuals, notes and todos:** Luffy can read the manual pages on this machine (`read_manual`: "which
+tar flag extracts into another directory?"), and, when you ask it to, save a note or add a todo.
+Those writes go only to a `luffy/` folder inside your vault (`~/Uber/vault/luffy/Notes.md` and
+`Todo.md`), append-only. Todos are written as `- [ ] text #today ⏫`, so `todo today` and `lookout`
+pick them up. See the Luffy README for the details and for turning either off.
+
+**Live progress and the prompt indicator:** while an `Alt-Enter` ask runs, the spinner shows
+what Luffy is doing ("reading cli.py", "git diff", "searching your notes") instead of a generic
+phrase (Luffy writes the current step to `$LUFFY_STATUS_FILE`). When an ask is sent to the
+background, the starship prompt shows `luffy ⏳` while it works and `luffy ✔` once an answer is
+waiting, until you view it with `Alt-a`. The indicator is starship's `env_var` module reading
+`LUFFY_STATE`, which only `lib/luffy.sh` sets, so it appears only where Luffy is installed and
+renders nothing otherwise (in `config/starship/starship.toml` and `starship_simple.toml`).
+
+**Shell history:** `bin/atuin-history` searches your atuin history read-only (one line per command:
+time, exit code, directory, command; multi-line commands joined, passwords/tokens masked). Luffy's
+`shell_history` tool wraps it, so you can ask "what was that docker command from last week?" or
+"which commands failed today?". Run `luffy --doctor` to check the installation, config, Ollama,
+models, tools and notes folders in one go.
 
 **Prompt colours:** zsh-syntax-highlighting would paint a question like `what is raft` as an
 error. A small extra highlighter tints lines that look like questions (they start with
 what/why/how/... or have 4+ words and are not a command), while typos such as `gti status`
 stay red. Implemented in `lib/luffy.sh`.
-
-Luffy runs in its own background tmux server (`config/tmux/luffy.conf`, socket `luffy`):
-`Esc` hides the popup but keeps the chat running, and `prefix+a` reattaches to the same
-conversation. `/quit` or `Ctrl-d` inside Luffy ends it for real.
 
 ```sh
 luffy                                   # interactive chat

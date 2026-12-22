@@ -15,13 +15,19 @@ fi
 
 fpath=( ${HOME}/.dotfiles/autocomplete "${fpath[@]}" )
 export PATH="${HOME}/.dotfiles/bin:${PATH}"
+# Tools installed per-user (luffy, pipx, ...) land here; Linux often lacks it on PATH.
+case ":${PATH}:" in *":${HOME}/.local/bin:"*) ;; *) export PATH="${HOME}/.local/bin:${PATH}" ;; esac
 
 [ -f ~/.atuin/bin/atuin ] && export PATH="${HOME}/.atuin/bin:${PATH}"
 
 [ -f ~/.dotfiles/config/zsh/alias ] && source ~/.dotfiles/config/zsh/alias
 [ -f ~/.dotfiles/config/zsh/functions ] && source ~/.dotfiles/config/zsh/functions
 [ -f ~/.dotfiles/lib/cheatsheet.sh ] && source ~/.dotfiles/lib/cheatsheet.sh
-[ -f ~/.dotfiles/lib/luffy.sh ] && source ~/.dotfiles/lib/luffy.sh
+# Luffy is an optional external dependency (see README): without it none of its
+# hooks, widgets or key bindings are loaded, and the shell behaves as before.
+if (( $+commands[luffy] )) || [[ -x ${LUFFY_BIN:-} ]]; then
+    [ -f ~/.dotfiles/lib/luffy.sh ] && source ~/.dotfiles/lib/luffy.sh
+fi
 
 # machine-local overrides/extras
 [ -f ~/.config/zsh/zshrc.local ] && source ~/.config/zsh/zshrc.local
@@ -207,6 +213,11 @@ bindkey '^x^e' edit-command-line
 
 bindkey "^[[A" history-search-backward
 bindkey "^[[B" history-search-forward
+# The same keys in application-cursor mode (zsh turns it on at every prompt, and a
+# scroll wheel turned into arrow keys sends these). Atuin binds them to its popup;
+# without this, Up and the wheel open atuin while Ctrl-r is meant to be the only way.
+bindkey "^[OA" history-search-backward
+bindkey "^[OB" history-search-forward
 
 # keybinding for tmux
 bindkey "^u" backward-kill-line

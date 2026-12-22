@@ -47,3 +47,6 @@ autossh|autossh|all|autossh|autossh|autossh|autossh
 fortune|fortune|all|fortune|fortune-mod|fortune-mod|fortune-mod
 cowsay|cowsay|all|cowsay|cowsay|cowsay|cowsay
 lolcat|lolcat|all|lolcat|lolcat|lolcat|lolcat
+# Optional Luffy (see script.install) needs Python 3.11+ with venv on Linux; macOS uses brew python.
+python3|python3|linux|-|python3|python3|python
+python3-venv|-|apt|-|python3-venv|-|-

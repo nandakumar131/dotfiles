@@ -4,21 +4,40 @@
 #               Your question stays on the prompt line but is never executed:
 #               the ask runs just before the next prompt. The question is the first line of the
 #               answer, and `lask '<question>'` goes into history (Up + Enter
-#               re-asks). A spinner shows the question for up to LUFFY_ASK_WAIT
-#               ticks (0.1s each, default 30s):
-#                 - answered in time  -> the answer is printed
-#                 - still working     -> you get your prompt back, and a notice
-#                                        appears when the answer is ready
-#               Enter or Ctrl-C during the wait gives the prompt back; Luffy
-#               keeps working. Keys typed meanwhile are kept for the next prompt.
+#               re-asks). A spinner shows the question until Luffy answers, then
+#               the answer is printed. While it waits:
+#                 - Enter   -> send it to the background: you get your prompt
+#                              back and a notice appears when the answer is ready
+#                 - Ctrl-C  -> cancel the request
+#               Keys typed meanwhile are kept for the next prompt.
+#               On an empty line right after a failed command, Alt-Enter asks
+#               Luffy why it failed and how to fix it.
 #   Alt-a       view the latest answer (tmux popup, or a pager outside tmux).
 #
+# Luffy remembers the conversation per terminal session (the tmux session name,
+# or the tty outside tmux), so a follow-up question works: Alt-Enter again.
+#   lreset   clear this session's conversation and this pane's terminal snapshot.
+#            The conversation also expires after 2 hours idle.
+#
+# Luffy is aware of the terminal: before every prompt a small state file records
+# the directory, the last command with its exit status and duration, and the tmux
+# pane it ran in (see _luffy_write_context), so "why did that fail?" needs no
+# copy-paste. A failed command also gets a faint one-line hint, and a command
+# that is not found gets a typo fix or install hint, or, if it is clearly a
+# question ("how do I undo a commit"), is simply asked to Luffy.
+#   LUFFY_HINT=0          no hint after a failed command
+#   LUFFY_SUGGEST=0       no suggestion after "command not found"
+#   LUFFY_NOT_FOUND_ASK=0 do not ask Luffy when a "command" is really a question
+#   LUFFY_WARMUP=fast|all|off   which model to preload when a shell starts
+#                         (default fast; it does nothing unless models.fast is set)
+#
 #   lask <question>   same as Alt-Enter, from a script or by hand
+#   lreset            clear this session's conversation and terminal snapshot
 #   lview [file]      view an answer (default: the latest)
 #   luffy-answers     fzf picker over every saved answer
-#   luffy-questions   questions still being answered, or answered but not viewed yet (-a: all)
 #
-# Answers are saved as Markdown in ~/.local/share/luffy/answers/. A file only
+# Answers are saved as Markdown in ~/.local/share/luffy/answers/<session>/ (per terminal
+# session, like the conversation), so Alt-a only shows this session's answers. A file only
 # appears there once the answer is complete.
 #
 # Everything is a normal command on purpose: drawing from inside the line
@@ -28,11 +47,27 @@
 # or is 4+ words and not a command) is tinted instead of shown as an error, so
 # you can tell it is meant for Luffy. See _zsh_highlight_highlighter_luffy_paint.
 
-typeset -g LUFFY_BIN="${LUFFY_BIN:-${${(%):-%x}:A:h:h}/bin/luffy}"
+# Installed by lib/install-luffy.sh into ~/.local/bin; override with LUFFY_BIN.
+typeset -g LUFFY_BIN="${LUFFY_BIN:-${commands[luffy]:-$HOME/.local/bin/luffy}}"
 typeset -g LUFFY_ANSWERS_DIR="${LUFFY_ANSWERS_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/luffy/answers}"
-typeset -gi LUFFY_ASK_WAIT="${LUFFY_ASK_WAIT:-300}"
 typeset -gi _LUFFY_SEQ=0
 typeset -gA _LUFFY_JOBS   # fd -> "seq<TAB>question"
+typeset -gi _LUFFY_UNSEEN=0   # background answers that finished but were not viewed yet
+
+# Prompt indicator. starship's [env_var.LUFFY_STATE] module (see
+# config/starship/starship.toml) shows this variable, and shows nothing when it
+# is unset, so it only ever appears where this file is loaded, i.e. where luffy
+# is installed. "luffy ⏳" while a background ask runs, "luffy ✔" when an answer
+# is waiting for Alt-a.
+_luffy_update_state() {
+    if (( ${#_LUFFY_JOBS} )); then
+        export LUFFY_STATE='luffy ⏳'
+    elif (( _LUFFY_UNSEEN )); then
+        export LUFFY_STATE='luffy ✔'
+    else
+        unset LUFFY_STATE
+    fi
+}
 
 zmodload zsh/zselect 2>/dev/null
 zmodload zsh/system 2>/dev/null      # $sysparams[pid]
@@ -43,7 +78,7 @@ zmodload zsh/datetime 2>/dev/null    # strftime, $EPOCHSECONDS
 
 _luffy_latest() {
     local -a files
-    files=( "$LUFFY_ANSWERS_DIR"/*.md(N.om[1]) )
+    files=( "$LUFFY_ANSWERS_DIR/${LUFFY_SESSION:-default}"/*.md(N.om[1]) )
     REPLY=${files[1]}
     [[ -n $REPLY ]]
 }
@@ -51,7 +86,8 @@ _luffy_latest() {
 # Render a saved answer in a tmux popup, or a pager outside tmux.
 _luffy_show() {
     local file=$1
-    : > "$file.seen"    # viewed: no longer "pending" for luffy-questions
+    _LUFFY_UNSEEN=0
+    _luffy_update_state
     if [[ -n ${TMUX:-} ]]; then
         command tmux display-popup -E -w 90% -h 85% -b rounded -T ' luffy answer (q: close) ' \
             "${(q)LUFFY_BIN} --render ${(q)file} | less -R"
@@ -71,7 +107,7 @@ lview() {
 luffy-answers() {
     (( $+commands[fzf] )) || { print -u2 'luffy-answers needs fzf'; return 127 }
     local -a files
-    files=( "$LUFFY_ANSWERS_DIR"/*.md(N.om) )
+    files=( "$LUFFY_ANSWERS_DIR/${LUFFY_SESSION:-default}"/*.md(N.om) )
     (( $#files )) || { print -u2 'no saved answers yet'; return 1 }
     local pick f
     pick=$(
@@ -83,96 +119,30 @@ luffy-answers() {
     _luffy_show "${pick%%$'\t'*}"
 }
 
-# List questions that are still being answered, or answered but not yet viewed.
-#   luffy-questions        in progress + ready/failed and not yet viewed
-#   luffy-questions -a     also the ones you have already viewed
-# A question counts as viewed once its answer was printed inline, or shown by
-# Alt-a / lview / luffy-answers. Questions whose worker died with its terminal
-# are reported once as "interrupted" and then forgotten.
-luffy-questions() {
-    emulate -L zsh
-    local all=0
-    case $1 in
-        -a|--all) all=1 ;;
-        '') ;;
-        *) print -u2 'usage: luffy-questions [-a|--all]'; return 2 ;;
-    esac
-
-    local dir=$LUFFY_ANSWERS_DIR f base q pid info epoch label
-    local -a rows stale
-    local now=$EPOCHSECONDS
-
-    for f in "$dir"/*.md.running(N); do
-        [[ -e ${f%.running} ]] && continue            # finished a moment ago
-        info=$(<"$f")
-        pid=${info%%$'\t'*}
-        q=${info#*$'\t'}
-        base=${${f:t}%.md.running}
-        strftime -r -s epoch '%Y%m%d-%H%M%S' "${base%-*}" 2>/dev/null || epoch=$now
-        if [[ $pid == <-> ]] && kill -0 $pid 2>/dev/null; then
-            rows+=( "$epoch"$'\t'"progress"$'\t'"$q" )
-        else
-            rows+=( "$epoch"$'\t'"interrupted"$'\t'"$q" )
-            stale+=( "$f" )
-        fi
-    done
-
-    for f in "$dir"/*.md(N); do
-        [[ -e $f.seen ]] && (( ! all )) && continue
-        q=$(head -1 "$f"); q=${q#> }
-        base=${${f:t}%.md}
-        strftime -r -s epoch '%Y%m%d-%H%M%S' "${base%-*}" 2>/dev/null || epoch=$now
-        if grep -q '^\*\*Luffy failed' "$f" 2>/dev/null; then
-            label=failed
-        elif [[ -e $f.seen ]]; then
-            label=viewed
-        else
-            label=ready
-        fi
-        rows+=( "$epoch"$'\t'"$label"$'\t'"$q" )
-    done
-
-    if (( ! $#rows )); then
-        print 'No pending or in-progress questions.'
-    else
-        local row age icon color reset='' width=$(( ${COLUMNS:-100} - 26 ))
-        local use_color=0
-        [[ -t 1 && -z ${NO_COLOR:-} ]] && use_color=1
-        (( width < 20 )) && width=20
-        for row in ${(o)rows}; do
-            epoch=${row%%$'\t'*}
-            label=${${row#*$'\t'}%%$'\t'*}
-            q=${row##*$'\t'}
-            # Only shorten for a terminal; piped output keeps the full question.
-            [[ -t 1 ]] && (( $#q > width )) && q="${q[1,width-1]}…"
-            age=$(( now - epoch ))
-            if   (( age < 60 ));    then age="${age}s"
-            elif (( age < 3600 ));  then age="$(( age / 60 ))m"
-            elif (( age < 86400 )); then age="$(( age / 3600 ))h"
-            else                         age="$(( age / 86400 ))d"
-            fi
-            case $label in
-                progress)    icon='⏳'; label='in progress'; color=$'\033[33m' ;;
-                ready)       icon='✔';  color=$'\033[32m' ;;
-                viewed)      icon='·';  color=$'\033[2m' ;;
-                failed)      icon='✘';  color=$'\033[31m' ;;
-                interrupted) icon='✘';  color=$'\033[31m' ;;
-            esac
-            (( use_color )) && reset=$'\033[0m' || color=''
-            printf '%s%s %-12s%s %4s  %s\n' "$color" "$icon" "$label" "$reset" "$age" "$q"
-        done
-        [[ -t 1 ]] && print -u2 -P '%F{8}Alt-a shows the latest answer; luffy-answers browses them all.%f'
-    fi
-
-    # Report interrupted jobs once, then forget them.
-    for f in $stale; do
-        command rm -f -- "$f" "${f%.running}.body" "${f%.running}.err" "${f%.running}.part"
-    done
-    return 0
-}
-
 # ---------------------------------------------------------------------------
 # asking
+
+# Clear this terminal's context: the session's conversation and this pane's
+# terminal snapshot (saved answers are kept). `luffy --context` shows what is held.
+lreset() {
+    [[ -x $LUFFY_BIN ]] || { print -u2 "luffy: $LUFFY_BIN not found"; return 127 }
+    "$LUFFY_BIN" --clear --session "${LUFFY_SESSION:-default}"
+}
+
+# Cancel a running ask: tell the worker to discard its result, stop luffy, and
+# close our end of the pipe. $1 = answer file path (without extension handling),
+# $2 = the worker's pipe fd.
+_luffy_cancel() {
+    local file=$1 fd=$2 pid="" n
+    : > "$file.cancel"
+    # The worker records luffy's pid right after starting it.
+    for n in 1 2 3 4 5 6 7 8 9 10; do
+        [[ -s $file.pid ]] && { pid=$(<"$file.pid"); break }
+        sleep 0.1
+    done
+    [[ -n $pid ]] && command kill "$pid" 2>/dev/null
+    exec {fd}<&-
+}
 
 lask() {
     emulate -L zsh
@@ -192,21 +162,32 @@ lask() {
 
     local oneline=${question//$'\n'/ }
     local seq=$(( ++_LUFFY_SEQ ))
-    local file="$LUFFY_ANSWERS_DIR/$(date +%Y%m%d-%H%M%S)-$seq.md"
-    mkdir -p "$LUFFY_ANSWERS_DIR"
+    local dir="$LUFFY_ANSWERS_DIR/${LUFFY_SESSION:-default}"    # answers are kept per terminal session
+    local file="$dir/$(date +%Y%m%d-%H%M%S)-$seq.md"
+    mkdir -p "$dir"
 
-    # Detached worker. It ignores Ctrl-C (so stopping the wait never kills it),
-    # builds the answer under a temporary name and only renames it to *.md when
-    # complete, then writes its exit status as the single line we wait on.
+    # Detached worker. It ignores Ctrl-C itself (we cancel it explicitly, see
+    # below), records luffy's pid, builds the answer under a temporary name and
+    # only renames it to *.md when complete, then writes its exit status as the
+    # single line we wait on. A "$file.cancel" marker means: discard everything.
     local fd
+    # An array: zsh does not word-split an unquoted ${var:+--session $var}.
+    local -a session_args=()
+    [[ -n ${LUFFY_SESSION:-} ]] && session_args=( --session "$LUFFY_SESSION" )
     exec {fd}< <(
         trap '' INT
         local rc
-        # Marks the question as in progress; the pid lets luffy-questions tell a
-        # live job from one killed with its terminal.
-        print -r -- "${sysparams[pid]}"$'\t'"$oneline" > "$file.running"
-        "$LUFFY_BIN" -p "$question" --plain --no-stdin </dev/null >"$file.body" 2>"$file.err"
+        # LUFFY_STATUS_FILE: luffy writes what it is doing ("reading cli.py", ...) for the spinner.
+        LUFFY_STATUS_FILE="$file.status" "$LUFFY_BIN" -p "$question" --plain --no-stdin "${session_args[@]}" </dev/null >"$file.body" 2>"$file.err" &
+        print -r -- $! > "$file.pid"
+        wait $!
         rc=$?
+        if [[ -e $file.cancel ]]; then
+            command rm -f "$file.body" "$file.err" "$file.pid" "$file.cancel" "$file.status" "$file.status.tmp"
+            print -r -- 130
+            exit 0
+        fi
+        command rm -f "$file.pid" "$file.status" "$file.status.tmp"
         {
             print -r -- "> $oneline"
             print
@@ -221,30 +202,41 @@ lask() {
             fi
         } > "$file.part"
         command mv -f "$file.part" "$file"
-        command rm -f "$file.body" "$file.err" "$file.running"
+        command rm -f "$file.body" "$file.err"
         print -r -- $rc
     )
 
     local -a frames=( '⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏' )
     local -a phrases=( 'Luffy is thinking' 'Consulting the Grand Line' 'Charting a course' 'Almost at the next island' )
-    local i rc="" finished=0 detach=0 phrase key typed=""
+    local i rc="" finished=0 detach=0 cancel=0 phrase key typed="" line room cur step=""
     local short=${oneline[1,40]}
     (( $#oneline > 40 )) && short+='…'
-    trap 'detach=1' INT
+    trap 'cancel=1' INT
 
     # While waiting, read keys silently so Enter doesn't scroll the spinner.
-    # Enter stops the wait (like Ctrl-C); anything else you type is kept for
-    # the next prompt.
+    # Enter sends the request to the background; Ctrl-C cancels it; anything
+    # else you type is kept for the next prompt.
     local saved_tty
     saved_tty=$(stty -g 2>/dev/null)
     [[ -n $saved_tty ]] && stty -echo -icanon min 0 time 0 2>/dev/null
 
     printf '\033[?25l'    # hide the cursor while the spinner runs
     {
-        for (( i = 0; i < LUFFY_ASK_WAIT && ! detach; i++ )); do
+        for (( i = 0; ! detach && ! cancel; i++ )); do
             phrase=${phrases[ (i / 20) % $#phrases + 1 ]}
-            printf '\r\033[2K  \033[1;36m%s\033[0m \033[1m%s…\033[0m \033[2m%ds · %s\033[0m' \
-                "${frames[i % 10 + 1]}" "$phrase" $(( i / 10 )) "$short"
+            # What luffy says it is doing right now ("reading cli.py", "git diff"...).
+            # (The file has no trailing newline, so `read` would report failure; use $(<file).)
+            if [[ -r $file.status ]]; then
+                cur=$(<"$file.status") 2>/dev/null
+                [[ -n $cur ]] && step=${cur%%$'\n'*}
+            fi
+            [[ -n $step ]] && phrase=$step
+            # The dim part is cut to the terminal width so it never wraps.
+            line="$(( i / 10 ))s · $short · ⏎ background · ^C cancel"
+            room=$(( ${COLUMNS:-80} - $#phrase - 8 ))
+            (( room < 10 )) && room=10
+            printf '\r\033[2K  \033[1;36m%s\033[0m \033[1m%s…\033[0m \033[2m%s\033[0m' \
+                "${frames[i % 10 + 1]}" "$phrase" "${line[1,room]}"
             if (( $+builtins[zselect] )); then
                 zselect -t 10 -r $fd 2>/dev/null && { finished=1; break; }
             else
@@ -263,10 +255,12 @@ lask() {
     }
     [[ -n $typed ]] && print -z -- "$typed"
 
-    if (( finished )); then
+    if (( cancel )); then
+        _luffy_cancel "$file" $fd
+        print -P "  %F{8}✘ Luffy request cancelled%f"
+    elif (( finished )); then
         [[ -z $rc ]] && read -r -u $fd rc
         exec {fd}<&-
-        : > "$file.seen"
         "$LUFFY_BIN" --render "$file"
     else
         # Hand the prompt back now; the zle -F handler announces the answer.
@@ -287,6 +281,8 @@ _luffy-ask-done() {
     info=${_LUFFY_JOBS[$fd]}
     unset "_LUFFY_JOBS[$fd]"
     [[ -z $info ]] && return 0
+    (( _LUFFY_UNSEEN++ ))
+    _luffy_update_state
     seq=${info%%$'\t'*}
     question=${info#*$'\t'}
     short=${question[1,50]}
@@ -300,7 +296,123 @@ _luffy-ask-done() {
     # A message below the prompt never disturbs what you are typing, and
     # tmux's status line makes sure you notice it.
     [[ -n ${TMUX:-} ]] && command tmux display-message -d 4000 "$msg" 2>/dev/null
+    zle reset-prompt 2>/dev/null    # refresh the prompt indicator, then show the message
     zle -M "$msg"
+}
+
+# ---------------------------------------------------------------------------
+# terminal awareness
+
+# One conversation per terminal session (the tmux session name, or the tty
+# outside tmux) and one context file per pane. Always recomputed, never taken
+# from the environment: a tmux started from another shell would otherwise hand
+# every pane that shell's values.
+_luffy_init_session() {
+    local sess pane
+    if [[ -n ${TMUX:-} ]]; then
+        sess=$(command tmux display-message -p '#S' 2>/dev/null)
+        pane=${TMUX_PANE#%}
+    else
+        sess=${TTY:t}
+    fi
+    sess=${sess//[^A-Za-z0-9._-]/_}
+    [[ -n $sess ]] || sess=default
+    export LUFFY_SESSION=$sess
+    export LUFFY_CONTEXT_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/luffy/context.${sess}${pane:+.$pane}"
+}
+_luffy_init_session
+
+typeset -g _LUFFY_CMD="" _LUFFY_LAST_CMD=""
+typeset -gi _LUFFY_RAN=0 _LUFFY_START=0 _LUFFY_LAST_STATUS=0 _LUFFY_LAST_DURATION=0
+
+# Remember what is about to run. Luffy's own commands are skipped, so asking
+# "why did that fail?" does not replace the failure with the question.
+_luffy_preexec() {
+    case ${${(z)1}[1]} in
+        lask|lview|lreset|luffy|luffy-*) return ;;
+    esac
+    _LUFFY_CMD=${${1//$'\n'/ }[1,500]}
+    _LUFFY_START=$EPOCHSECONDS
+    _LUFFY_RAN=1
+}
+
+# The state file read by luffy (src/luffy/context.py): key<TAB>value lines.
+# The directory is private because command lines can hold secrets.
+_luffy_write_context() {
+    local file=$LUFFY_CONTEXT_FILE
+    [[ -d ${file:h} ]] || command mkdir -p -m 700 -- "${file:h}" 2>/dev/null
+    {
+        print -r -- "time"$'\t'"$EPOCHSECONDS"
+        print -r -- "cwd"$'\t'"$PWD"
+        print -r -- "status"$'\t'"$_LUFFY_LAST_STATUS"
+        print -r -- "duration"$'\t'"$_LUFFY_LAST_DURATION"
+        print -r -- "cmd"$'\t'"$_LUFFY_LAST_CMD"
+        if [[ -n ${TMUX:-} && -n ${TMUX_PANE:-} ]]; then
+            print -r -- "pane"$'\t'"$TMUX_PANE"
+            print -r -- "tmux"$'\t'"${TMUX%%,*}"
+        fi
+    } >| "$file" 2>/dev/null
+}
+
+# Exit statuses that are not failures worth a hint: Ctrl-C, SIGPIPE, SIGTERM,
+# Ctrl-Z, and commands that use a non-zero status to answer yes/no.
+typeset -g _LUFFY_HINT_QUIET_STATUS=" 130 141 143 148 "
+typeset -g _LUFFY_HINT_QUIET_CMDS=" grep egrep fgrep rg diff cmp test [ [[ which type command whence ping curl "
+
+# Runs after every command (not after empty lines or Luffy's own commands).
+_luffy_after_command() {
+    local status_=$_LUFFY_LAST_STATUS first=${${(z)_LUFFY_LAST_CMD}[1]}
+    (( status_ == 0 )) && return 0
+
+    # "Command not found" for something that is really a question: ask Luffy.
+    if (( status_ == 127 )) && [[ ${LUFFY_NOT_FOUND_ASK:-1} != 0 ]] \
+        && ! _luffy_is_known_command "$first" && _luffy_is_question "$_LUFFY_LAST_CMD" strict; then
+        lask "$_LUFFY_LAST_CMD"
+        return 0
+    fi
+
+    (( status_ == 127 )) && return 0    # command_not_found_handler already helped
+    [[ ${LUFFY_HINT:-1} == 0 ]] && return 0
+    [[ $_LUFFY_HINT_QUIET_STATUS == *" $status_ "* ]] && return 0
+    [[ $_LUFFY_HINT_QUIET_CMDS == *" $first "* ]] && return 0
+    print -P "%F{8}  ↳ exit ${status_} · Alt-Enter asks Luffy why%f"
+}
+
+_luffy_is_known_command() {
+    [[ -n $1 ]] && (( $+commands[(e)$1] || $+aliases[(e)$1] || $+functions[(e)$1] || $+builtins[(e)$1] ))
+}
+
+# zsh looks a command up after forking, so this runs in a subshell: it can only
+# print. The shell itself reacts in _luffy_after_command.
+command_not_found_handler() {
+    if [[ ${LUFFY_NOT_FOUND_ASK:-1} != 0 && -x $LUFFY_BIN ]] && _luffy_is_question "$*" strict; then
+        return 127    # a question: stay quiet, Luffy answers it next
+    fi
+    print -ru2 -- "zsh: command not found: $1"
+    if [[ ${LUFFY_SUGGEST:-1} != 0 && -x $LUFFY_BIN && -t 2 && $1 != */* && $1 != *=* ]]; then
+        local hint
+        hint=$(
+            print -rl -- ${(k)commands} ${(k)aliases} ${(k)functions} ${(k)builtins} |
+                "$LUFFY_BIN" --suggest "$*" --wait "${LUFFY_SUGGEST_WAIT:-3}" 2>/dev/null
+        )
+        [[ -n $hint ]] && print -ru2 -P "%F{8}  ↳ ${hint//\%/%%}%f"
+    fi
+    return 127
+}
+
+# Preload models in the background so the first question is not a cold start
+# (Ollama itself unloads them after a few minutes). At most once per 10 minutes.
+_luffy_warmup() {
+    local which=${LUFFY_WARMUP:-fast}
+    [[ $which == off || ! -x $LUFFY_BIN ]] && return 0
+    local stamp=${LUFFY_CONTEXT_FILE:h}/warm
+    local -a recent
+    recent=( $stamp(N.mm-10) )
+    (( $#recent )) && return 0
+    [[ -d ${stamp:h} ]] || command mkdir -p -m 700 -- "${stamp:h}" 2>/dev/null
+    : >| "$stamp"
+    command rm -f -- ${LUFFY_CONTEXT_FILE:h}/context.*(N.mw+7)    # panes long gone
+    "$LUFFY_BIN" --warmup "$which" >/dev/null 2>&1 &!
 }
 
 # ---------------------------------------------------------------------------
@@ -335,6 +447,14 @@ _luffy_defer() {
 
 _luffy_precmd() {
     local last=$?    # keep $? intact for the prompt's status segment
+    if (( _LUFFY_RAN )); then
+        _LUFFY_RAN=0
+        _LUFFY_LAST_STATUS=$last
+        _LUFFY_LAST_CMD=$_LUFFY_CMD
+        _LUFFY_LAST_DURATION=$(( EPOCHSECONDS - _LUFFY_START ))
+        _luffy_write_context
+        _luffy_after_command
+    fi
     if (( _LUFFY_DEFERRED )); then
         PROMPT=$_LUFFY_SAVED_PROMPT
         _LUFFY_DEFERRED=0
@@ -345,17 +465,26 @@ _luffy_precmd() {
             view) lview ;;
         esac
     fi
+    _luffy_update_state
     return $last
 }
 
 autoload -Uz add-zsh-hook
 add-zsh-hook precmd _luffy_precmd
+add-zsh-hook preexec _luffy_preexec
 
 luffy-ask-widget() {
     local question=$BUFFER
     question=${question##[[:space:]]#}
     question=${question%%[[:space:]]#}
-    [[ -z $question ]] && return 0
+    if [[ -z $question ]]; then
+        if (( _LUFFY_LAST_STATUS != 0 )) && [[ -n $_LUFFY_LAST_CMD ]]; then
+            question="Why did \`${_LUFFY_LAST_CMD[1,200]}\` fail (exit ${_LUFFY_LAST_STATUS}), and how do I fix it?"
+        else
+            zle -M "luffy: type a question first (after a failed command, Alt-Enter alone asks why it failed)"
+            return 0
+        fi
+    fi
     # Recallable with Up (and re-asks when run), without echoing it now.
     print -sr -- "lask ${(qq)question}"
     _luffy_defer "ask"$'\t'"$question" "$question"
@@ -369,6 +498,7 @@ luffy-view-widget() {
     if [[ -n ${TMUX:-} ]]; then
         # The popup is drawn by tmux, so the prompt underneath is untouched.
         _luffy_show "$REPLY"
+        zle reset-prompt 2>/dev/null    # the "answer waiting" marker is gone
     else
         # Don't lose anything typed: hand it back at the next prompt.
         [[ -n $BUFFER ]] && print -z -- "$BUFFER"
@@ -393,16 +523,26 @@ _zsh_highlight_highlighter_luffy_predicate() {
     [[ $BUFFER == *[[:space:]]* ]]
 }
 
-_zsh_highlight_highlighter_luffy_paint() {
+# Does this line look like a question for Luffy rather than a command?
+#   _luffy_is_question <line>          loose: used to tint the line while typing
+#   _luffy_is_question <line> strict   must start with a question word and have
+#                                      3+ words: used to decide to run it as a
+#                                      question after "command not found"
+_luffy_is_question() {
     emulate -L zsh
     local -a words
-    words=( ${(z)BUFFER} )
+    words=( ${(z)1} )
     local first=${words[1]}
-    [[ -z $first ]] && return
+    [[ -z $first ]] && return 1
     local lower=${(L)first}
 
+    if [[ $2 == strict ]]; then
+        (( $#words >= 3 )) && [[ $LUFFY_QUESTION_WORDS == *" $lower "* ]] && [[ $first != *[=/]* ]]
+        return
+    fi
+
     # A path, assignment, variable, quote or glob is never a question.
-    [[ $first == [./~\$\"\'\(\{\[\<\>\\!#]* || $first == *=* || $first == */* ]] && return
+    [[ $first == [./~\$\"\'\(\{\[\<\>\\!#]* || $first == *=* || $first == */* ]] && return 1
 
     # Is the first word a real command? These are exact-match string lookups,
     # never arithmetic. `reswords` is a plain array (not a hash), and zsh
@@ -413,11 +553,15 @@ _zsh_highlight_highlighter_luffy_paint() {
     if [[ $known == *1* ]]; then
         # A real command. A few of these (e.g. macOS's `what`) are nearly always
         # the start of a question when followed by several words.
-        [[ $LUFFY_QUESTION_STARTERS == *" $lower "* ]] && (( $#words >= 3 )) || return
+        [[ $LUFFY_QUESTION_STARTERS == *" $lower "* ]] && (( $#words >= 3 )) || return 1
     elif (( $#words < 4 )) && [[ $LUFFY_QUESTION_WORDS != *" $lower "* ]]; then
-        return    # unknown command, but not question-like: keep the normal error colour
+        return 1    # unknown command, but not question-like: keep the normal error colour
     fi
+    return 0
+}
 
+_zsh_highlight_highlighter_luffy_paint() {
+    _luffy_is_question "$BUFFER" || return
     _zsh_highlight_add_highlight 0 $#BUFFER luffy:question
 }
 
@@ -434,4 +578,5 @@ if [[ -o interactive && -o zle && -x $LUFFY_BIN ]]; then
     zle -N luffy-view-widget
     bindkey -M emacs '^[^M' luffy-ask-widget    # Alt-Enter (Option-Enter)
     bindkey -M emacs '^[a'  luffy-view-widget   # Alt-a (replaces accept-and-hold)
+    _luffy_warmup
 fi
