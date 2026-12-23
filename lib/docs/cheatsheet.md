@@ -61,7 +61,7 @@ To hide a section, add `<!-- disabled -->` to its `##` heading.
 | Ctrl-x Ctrl-e | Edit command in `$EDITOR` | zsh | custom |
 | Ctrl-u | Kill to start of line | zsh | override |
 | Alt-r | Find/replace in the command line | zsh | custom |
-| Alt-Enter | Ask Luffy what you typed; while it works Enter = background, Ctrl-C = cancel (empty line after a failure: why it failed) | zsh + luffy | custom |
+| Alt-Enter | Ask Luffy what you typed; start with `/think ` to reason first; while it works Enter = background, Ctrl-C = cancel (empty line after a failure: why it failed) | zsh + luffy | custom |
 | Alt-a | View latest Luffy answer | zsh + luffy | override |
 | Space | Expand `!!`, `!$` as you type | zsh | custom |
 | Esc then q | Shelve command, restored after the next one | zsh | builtin |
@@ -116,13 +116,14 @@ To hide a section, add `<!-- disabled -->` to its `##` heading.
 | lookout | Daily dashboard: tasks, on-call, alerts, Jiras + Luffy's note (`--no-note` skips it) | luffy | custom |
 | repo-brief | This repo at a glance: branch, changes, commits, PRs, todos (`--note` adds Luffy's) | luffy | custom |
 | lcommit | Luffy drafts a commit message for staged changes; your editor confirms | luffy | custom |
-| lreview | Luffy reviews uncommitted changes (`--staged`, or `lreview main` for the branch) | luffy | custom |
+| lreview | Luffy reviews uncommitted changes, thinking on (`--staged`, or `lreview main` for the branch) | luffy | custom |
 | router | Open a ticket/ID as a URL | router | custom |
 | launcher | Command picker behind `Prefix Space` | launcher | custom |
 | luffy | Local AI assistant: chat, or `luffy -p "question"` (stdin becomes context) | luffy | custom |
 | luffy --doctor | Check install, config, Ollama, models, tools and notes; exit 1 on failures | luffy | custom |
 | atuin-history | Search shell history: `--query --cwd --after --failed` (also Luffy's shell_history tool) | atuin | custom |
-| lask / lview / lreset / luffy-answers | Ask, view latest answer, clear this session's context, browse all answers | luffy | custom |
+| lask / lview / lreset | Ask, view latest answer, clear this session's context | luffy | custom |
+| luffy-answers | Browse saved answers: `--all` every session, `--search WORDS` look inside them | luffy | custom |
 
 ## Neovim  `config/nvim/lua/config/keymaps.lua`  (LazyVim)
 

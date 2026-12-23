@@ -30,6 +30,7 @@ if (( $+commands[luffy] )) || [[ -x ${LUFFY_BIN:-} ]]; then
 fi
 
 # machine-local overrides/extras
+[ -f ~/.config/zsh/env.local ] && source ~/.config/zsh/env.local
 [ -f ~/.config/zsh/zshrc.local ] && source ~/.config/zsh/zshrc.local
 [ -f ~/.config/zsh/alias.local ] && source ~/.config/zsh/alias.local
 [ -f ~/.config/zsh/functions.local ] && source ~/.config/zsh/functions.local

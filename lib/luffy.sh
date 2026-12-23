@@ -12,6 +12,8 @@
 #               Keys typed meanwhile are kept for the next prompt.
 #               On an empty line right after a failed command, Alt-Enter asks
 #               Luffy why it failed and how to fix it.
+#               Start the line with "/think " to make Luffy reason before it
+#               answers: slower, for hard questions (also `lask --think ...`).
 #   Alt-a       view the latest answer (tmux popup, or a pager outside tmux).
 #
 # Luffy remembers the conversation per terminal session (the tmux session name,
@@ -34,7 +36,7 @@
 #   lask <question>   same as Alt-Enter, from a script or by hand
 #   lreset            clear this session's conversation and terminal snapshot
 #   lview [file]      view an answer (default: the latest)
-#   luffy-answers     fzf picker over every saved answer
+#   luffy-answers     fzf picker over saved answers: --all for every session, --search WORDS to search them
 #
 # Answers are saved as Markdown in ~/.local/share/luffy/answers/<session>/ (per terminal
 # session, like the conversation), so Alt-a only shows this session's answers. A file only
@@ -104,19 +106,78 @@ lview() {
     _luffy_show "$file"
 }
 
+# Browse saved answers in fzf (preview on the right, Enter opens one).
+#   luffy-answers                 this session's answers
+#   luffy-answers --all           every session (and answers saved before sessions existed)
+#   luffy-answers --search WORDS  only answers whose question or text contains every word
+#   luffy-answers -a -s raft      both
 luffy-answers() {
+    emulate -L zsh
+    setopt local_options extended_glob null_glob
+
+    local all=0 query=""
+    while (( $# )); do
+        case $1 in
+            -a|--all) all=1 ;;
+            -s|--search)
+                shift
+                (( $# )) || { print -u2 'luffy-answers: --search needs some text'; return 2 }
+                query=$1 ;;
+            -h|--help)
+                print 'usage: luffy-answers [--all] [--search WORDS]'
+                print '  --all, -a      every session, not just this one'
+                print '  --search, -s   only answers containing every word (question or text, any case)'
+                return 0 ;;
+            *) print -u2 "luffy-answers: unknown option $1 (try --help)"; return 2 ;;
+        esac
+        shift
+    done
     (( $+commands[fzf] )) || { print -u2 'luffy-answers needs fzf'; return 127 }
+
     local -a files
-    files=( "$LUFFY_ANSWERS_DIR/${LUFFY_SESSION:-default}"/*.md(N.om) )
+    if (( all )); then
+        files=( "$LUFFY_ANSWERS_DIR"/*.md(N.) "$LUFFY_ANSWERS_DIR"/*/*.md(N.) )
+    else
+        files=( "$LUFFY_ANSWERS_DIR/${LUFFY_SESSION:-default}"/*.md(N.) )
+    fi
     (( $#files )) || { print -u2 'no saved answers yet'; return 1 }
-    local pick f
+
+    # Every search word must appear somewhere in the file (fixed text, any case).
+    local word
+    if [[ -n $query ]]; then
+        for word in ${=query}; do
+            files=( ${(M)${(f)"$(command grep -liF -e "$word" -- $files 2>/dev/null)"}:#?*} )
+            (( $#files )) || break
+        done
+        (( $#files )) || { print -u2 "luffy-answers: no answers match '$query'"; return 1 }
+    fi
+
+    # One row per answer: sortkey <TAB> path <TAB> what fzf shows. Newest first.
+    local f b sess when q snip tag first=${${=query}[1]} d=$'\e[2m' r=$'\e[0m'
+    local -a rows
+    for f in $files; do
+        b=${f:t}
+        if [[ ${f:h} == ${LUFFY_ANSWERS_DIR%/} ]]; then sess='-'; else sess=${${f:h}:t}; fi
+        when="${b[5,6]}-${b[7,8]} ${b[10,11]}:${b[12,13]}"
+        q=$(head -1 "$f" 2>/dev/null); q=${q#> }
+        snip=""
+        if [[ -n $first ]]; then
+            snip=$(tail -n +3 "$f" 2>/dev/null | command grep -iF -m1 -e "$first" | tr -d '*`#' | cut -c1-80)
+        fi
+        tag=""; (( all )) && tag="${d}[${sess}]${r}  "
+        rows+=( "${b}"$'\t'"${f}"$'\t'"${d}${when}${r}  ${tag}${q}${snip:+  ${d}· ${snip}${r}}" )
+    done
+
+    local scope header pick
+    (( all )) && scope='all sessions' || scope="session ${LUFFY_SESSION:-default} (--all for every session)"
+    local noun="answers"; (( ${#rows} == 1 )) && noun="answer"
+    header="${#rows} ${noun} · ${scope}${query:+ · matching '$query'}"
     pick=$(
-        for f in $files; do
-            print -r -- "$f"$'\t'"$(head -1 "$f" | sed 's/^> //')"
-        done | fzf --delimiter=$'\t' --with-nth=2 --prompt='answers > ' \
-            --preview="${(q)LUFFY_BIN} --render {1}" --preview-window=right,70%,wrap
+        print -rl -- $rows | sort -r | fzf --ansi --delimiter=$'\t' --with-nth=3 \
+            --prompt='answers > ' --header="$header" \
+            --preview="${(q)LUFFY_BIN} --render {2}" --preview-window=right,60%,wrap
     ) || return 0
-    _luffy_show "${pick%%$'\t'*}"
+    [[ -n $pick ]] && _luffy_show "${${(ps:\t:)pick}[2]}"
 }
 
 # ---------------------------------------------------------------------------
@@ -146,13 +207,22 @@ _luffy_cancel() {
 
 lask() {
     emulate -L zsh
-    setopt local_traps
+    setopt local_traps extended_glob
 
+    # Thinking mode (slower, reasons before answering): `lask --think ...` or a
+    # leading "/think " in the question (so it works from Alt-Enter and Enter).
+    local think=0
+    while [[ $1 == --think ]]; do think=1; shift; done
     local question="$*"
     question=${question##[[:space:]]#}
     question=${question%%[[:space:]]#}
+    if [[ $question == /think || $question == /think[[:space:]]* ]]; then
+        think=1
+        question=${question#/think}
+        question=${question##[[:space:]]#}
+    fi
     if [[ -z $question ]]; then
-        print -u2 'usage: lask <question>'
+        print -u2 'usage: lask [--think] <question>'
         return 2
     fi
     if [[ ! -x $LUFFY_BIN ]]; then
@@ -176,6 +246,7 @@ lask() {
     [[ -n ${LUFFY_SESSION:-} ]] && session_args=( --session "$LUFFY_SESSION" )
     exec {fd}< <(
         trap '' INT
+        (( think )) && export LUFFY_THINK=1
         local rc
         # LUFFY_STATUS_FILE: luffy writes what it is doing ("reading cli.py", ...) for the spinner.
         LUFFY_STATUS_FILE="$file.status" "$LUFFY_BIN" -p "$question" --plain --no-stdin "${session_args[@]}" </dev/null >"$file.body" 2>"$file.err" &
@@ -231,8 +302,9 @@ lask() {
                 [[ -n $cur ]] && step=${cur%%$'\n'*}
             fi
             [[ -n $step ]] && phrase=$step
+            (( think )) && phrase="🧠 $phrase"
             # The dim part is cut to the terminal width so it never wraps.
-            line="$(( i / 10 ))s · $short · ⏎ background · ^C cancel"
+            line="$(( i / 10 ))s · $short · ${think:+think · }⏎ background · ^C cancel"
             room=$(( ${COLUMNS:-80} - $#phrase - 8 ))
             (( room < 10 )) && room=10
             printf '\r\033[2K  \033[1;36m%s\033[0m \033[1m%s…\033[0m \033[2m%s\033[0m' \
@@ -477,6 +549,10 @@ luffy-ask-widget() {
     local question=$BUFFER
     question=${question##[[:space:]]#}
     question=${question%%[[:space:]]#}
+    if [[ $question == /think ]]; then
+        zle -M "luffy: type your question after /think"
+        return 0
+    fi
     if [[ -z $question ]]; then
         if (( _LUFFY_LAST_STATUS != 0 )) && [[ -n $_LUFFY_LAST_CMD ]]; then
             question="Why did \`${_LUFFY_LAST_CMD[1,200]}\` fail (exit ${_LUFFY_LAST_STATUS}), and how do I fix it?"
@@ -531,7 +607,13 @@ _zsh_highlight_highlighter_luffy_predicate() {
 _luffy_is_question() {
     emulate -L zsh
     local -a words
-    words=( ${(z)1} )
+    local line=$1
+    # A leading "/think " only switches thinking on; judge the rest.
+    if [[ $line == /think[[:space:]]* ]]; then
+        line=${line#/think}
+        while [[ $line == [[:space:]]* ]]; do line=${line#?}; done
+    fi
+    words=( ${(z)line} )
     local first=${words[1]}
     [[ -z $first ]] && return 1
     local lower=${(L)first}

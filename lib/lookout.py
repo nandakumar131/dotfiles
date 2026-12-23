@@ -1,6 +1,7 @@
 """Lookout: the crow's-nest dashboard for the start of your day.
 
-It reads your tasks (todo), who is on call and the open alerts (rootly) and your
+It reads your tasks (todo), your follow-ups (an optional `followups` script in
+$CUSTOM_SCRIPTS; the panel is hidden without it), who is on call and the open alerts (rootly) and your
 open Jira tickets (jira) straight from their scripts, shows them as a dashboard,
 and then asks Luffy for a two-sentence "captain's note" on what to do first.
 The dashboard appears as soon as the data is in; the note follows.
@@ -33,6 +34,11 @@ from dash import (  # noqa: E402  (lib/ is on sys.path when run as a script)
 )
 
 BIN = Path(os.environ.get("LOOKOUT_BIN_DIR") or Path(__file__).resolve().parent.parent / "bin")
+# Optional private scripts live in $CUSTOM_SCRIPTS (set in ~/.config/zsh/env.local,
+# which bin/lookout loads). Nothing there is required.
+CUSTOM_SCRIPTS = os.environ.get("CUSTOM_SCRIPTS", "")
+FOLLOWUPS = os.path.join(os.path.expanduser(CUSTOM_SCRIPTS), "followups") if CUSTOM_SCRIPTS else ""
+HAVE_FOLLOWUPS = bool(FOLLOWUPS) and os.access(FOLLOWUPS, os.X_OK)
 MAX_WIDTH = 120
 NOTE_TIMEOUT = 120
 
@@ -47,8 +53,12 @@ SOURCES = {
     "alerts": [str(BIN / "rootly"), "list"],
     "jira": [str(BIN / "jira"), "list", "--member", "me"],
 }
+if HAVE_FOLLOWUPS:
+    SOURCES["followups"] = [FOLLOWUPS, "open", "--limit", "100"]
 # What the progress line calls each group of sources.
 GROUPS = {"tasks": ("today", "review", "progress"), "on-call": ("oncall",), "alerts": ("alerts",), "jira": ("jira",)}
+if HAVE_FOLLOWUPS:
+    GROUPS["follow-ups"] = ("followups",)
 
 
 def gather(console: Console) -> dict[str, Result]:
@@ -157,6 +167,13 @@ def parse_jira(result: Result) -> list[Ticket]:
             tickets.append(Ticket(cols[1], cols[2], cols[3], re.sub(r"\s+", " ", cols[5])))
     rank = {"highest": 0, "critical": 0, "high": 1, "medium": 2, "low": 3, "lowest": 4}
     return sorted(tickets, key=lambda t: rank.get(t.priority.lower(), 2))
+
+
+def parse_followups(result: Result) -> list[Task]:
+    """`followups` prints `- [ ] text <link>`; drop the link so it reads as a task."""
+    cleaned = re.sub(r"\s*<https?://[^>]*>\s*$", "", result.out, flags=re.M)
+    cleaned = re.sub(r"(?<!\S)#(?=[\w-])", "", cleaned)  # keep "#channel" names; parse_tasks strips #tags
+    return parse_tasks(Result(result.ok, cleaned, result.err))
 
 
 def whoami() -> str:
@@ -300,7 +317,7 @@ def header(width: int, name: str, sea: tuple[str, str, str], on_call: bool) -> P
 # -------------------------------------------------------------------- captain's note
 
 
-def build_digest(today, review, progress, alerts, duties, tickets, me) -> str:
+def build_digest(today, review, progress, alerts, duties, tickets, me, followups=()) -> str:
     lines = [f"Now: {dt.datetime.now().strftime('%A %-d %B, %H:%M')}"]
     urgent = [t.title for t in today + progress if t.urgent]
     if urgent:
@@ -320,6 +337,8 @@ def build_digest(today, review, progress, alerts, duties, tickets, me) -> str:
         lines.append("High alerts: none")
     if any(me and me.lower() == p.lower() for d in duties for _, p in d.roles):
         lines.append("I am on call right now.")
+    if followups:
+        lines.append(f"Follow-ups ({len(followups)} open): " + "; ".join(t.title for t in followups[:5]))
     if tickets:
         lines.append("Jira: " + "; ".join(f"{t.key} {t.title} [{t.status}]" for t in tickets[:5]))
     return "\n".join(lines)
@@ -358,6 +377,7 @@ def main(argv: list[str]) -> int:
     alerts = parse_alerts(results["alerts"])
     duties = parse_oncall(results["oncall"])
     tickets = parse_jira(results["jira"])
+    followups = parse_followups(results["followups"]) if "followups" in results else []
 
     high = [a for a in alerts if a.high]
     urgent = len({t.title for t in today + progress if t.urgent})
@@ -380,10 +400,11 @@ def main(argv: list[str]) -> int:
         (len(today), "TODAY", PAL["sky"]),
         (len(review), "TO REVIEW", PAL["mauve"]),
         (len(progress), "IN PROGRESS", PAL["yellow"]),
+        *([(len(followups), "FOLLOW-UPS", PAL["blue"])] if "followups" in results else []),
         (len(high), "HIGH ALERTS", PAL["red"] if high else PAL["green"]),
     ]
     if not wide:
-        metrics = [metrics[0], metrics[1], metrics[4]]
+        metrics = [metrics[0], metrics[1], metrics[-1]]
     peak = max(n for n, _, _ in metrics)
     strip = Table.grid(expand=True)
     for _ in metrics:
@@ -397,6 +418,8 @@ def main(argv: list[str]) -> int:
         task_panel("👀 To review", "mauve", review, 5, results["review"]),
         task_panel("🔨 In progress", "yellow", progress, 5, results["progress"]),
     ]
+    if "followups" in results:
+        left.append(task_panel("📬 Follow-ups", "blue", followups, 5, results["followups"]))
     right = [alert_panel(alerts, results["alerts"], me), oncall, jira_panel(tickets, results["jira"])]
     if wide:
         body = Table.grid(expand=True, padding=(0, 3))
@@ -408,7 +431,7 @@ def main(argv: list[str]) -> int:
         console.print(Group(*left, *right))
 
     if want_note and console.is_terminal:
-        digest = build_digest(today, review, progress, alerts, duties, tickets, me)
+        digest = build_digest(today, review, progress, alerts, duties, tickets, me, followups)
         with console.status("🦜 the captain is thinking it over…", spinner="dots"):
             note = captain_note(digest)
         console.print()

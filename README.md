@@ -124,12 +124,19 @@ prompt line as you typed it but is never executed (no `lask ...` line): the ask 
 next prompt, so the prompt you were at stays on screen above the output. The question is the first line of the answer, and
 `lask '<question>'` is saved in history so Up + Enter re-asks. A spinner showing a short version
 of the question runs until Luffy answers, then the answer is printed; there is no time limit.
+Start the line with `/think ` (`/think why does this deadlock?`) to have the model reason before it
+answers: slower (a hard question can take about 2.5 times as long) but often better. The spinner shows a
+🧠 while it thinks. `lask --think '...'`, `LUFFY_THINK=1` and `luffy --think` do the same, and `/think` toggles
+it inside the interactive `luffy` chat. `lreview` thinks by default (`LUFFY_THINK=0 lreview` to skip it).
 While it waits, `Enter` sends the request to the background (you get the prompt back, and a notice
 plus a tmux status message appears when it is done) and `Ctrl-C` cancels the request. Text you type
 meanwhile is kept for the next prompt.
 `Alt-a` shows the latest answer (a tmux
 popup, or a pager outside tmux), `lview` does the same by hand, and `luffy-answers` browses
-all of them with fzf. Answers are saved as Markdown in `~/.local/share/luffy/answers/<session>/` (per terminal session, so `Alt-a` and `luffy-answers` only show this session's); a file
+them with fzf: this session's by default, `--all` for every session (including answers saved before
+sessions existed), and `--search WORDS` to keep only the answers whose question or text contains every
+word, in any case (`luffy-answers -a -s raft`; each hit shows the matching line). Answers are saved as
+Markdown in `~/.local/share/luffy/answers/<session>/` (per terminal session, so `Alt-a` only shows this session's); a file
 only appears once the answer is complete. Ollama serves one request at a time with this model,
 so overlapping questions queue.
 
@@ -150,7 +157,7 @@ the conversation, so a follow-up works (`what is raft`, then `how is it differen
 The memory is tied to the tmux session (the tty outside tmux) and kept on disk, so it is shared by
 every pane of that session and survives restarts; it expires after 2 hours idle, and `lreset`
 clears it by hand (the conversation and this pane's terminal snapshot; saved answers stay).
-`luffy --context` shows what Luffy currently holds for this pane and session. What the terminal looks like (last command, status, pane output) is kept per
+`luffy --context` shows what Luffy currently holds for this pane and session, including how much of the context window the last ask used (measured by Ollama) and totals for the session. What the terminal looks like (last command, status, pane output) is kept per
 pane, so "why did that fail?" is about the pane you are in. Typing `luffy` in a pane gives an
 interactive chat that continues the same conversation.
 
@@ -164,7 +171,7 @@ notice meanwhile. Details in the Luffy README ("Codebase tools").
 commit subjects, then drafts a message in the same style and opens it in your editor (`git commit -e`),
 so nothing is committed until you save; `lcommit --print` only prints it. `lreview` reviews your
 uncommitted changes (`--staged`, or `lreview main` for this branch against `main`) and lists real
-problems with `file:line` and a fix. `repo-brief` is a `lookout`-style dashboard of the repository you
+problems with `file:line` and a fix, with thinking on. `repo-brief` is a `lookout`-style dashboard of the repository you
 are in (branch and upstream, staged/modified/untracked counts, recent commits, branches, your open
 pull requests through `gh`, and todos that mention the repo's name); `repo-brief --note` adds a
 two-sentence "where you left off" from Luffy. All three are in the launcher. They share the drawing
@@ -172,8 +179,10 @@ code in `lib/dash.py` with `lookout` and the spinner in `lib/ask.sh`.
 
 **Manuals, notes and todos:** Luffy can read the manual pages on this machine (`read_manual`: "which
 tar flag extracts into another directory?"), and, when you ask it to, save a note or add a todo.
-Those writes go only to a `luffy/` folder inside your vault (`~/Uber/vault/luffy/Notes.md` and
-`Todo.md`), append-only. Todos are written as `- [ ] text #today ⏫`, so `todo today` and `lookout`
+Those writes go only to a flat `luffy/` folder inside your vault (`~/vault/luffy/`), append-only.
+Quick notes go to `Notes.md` and tasks to `Todo.md`; Luffy lists the folder first (`list_notes`) and
+appends to a topic file such as `Raft.md` when a note belongs to one, or starts a new one when you ask for
+a named file ("put it in a Kafka file"). Todos are written as `- [ ] text #today ⏫`, so `todo today` and `lookout`
 pick them up. See the Luffy README for the details and for turning either off.
 
 **Live progress and the prompt indicator:** while an `Alt-Enter` ask runs, the spinner shows
@@ -243,6 +252,7 @@ on all of these under "local overrides"):
 |-------------------------------------------|--------------------|--------------------------------------------------------|
 | `~/.config/zsh/alias.local`               | `zshrc`            | extra/overriding aliases                                |
 | `~/.config/zsh/functions.local`           | `zshrc`            | extra/overriding functions                              |
+| `~/.config/zsh/env.local`                 | `zshrc`, `bin/lookout` | plain `export` lines, e.g. `CUSTOM_SCRIPTS` (a directory of private scripts; `followups` there feeds Lookout and Luffy) |
 | `~/.config/zsh/zshrc.local`               | `zshrc` (end)      | machine/work-specific env vars, tokens, PATH entries    |
 | `~/.config/launcher/commands.local`       | `bin/launcher`     | machine-local launcher entries                          |
 | `~/.config/git/gitconfig.local`           | `config/git/gitconfig` | machine/work-specific git config (`[include]`)      |

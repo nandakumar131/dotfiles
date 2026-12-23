@@ -8,7 +8,12 @@ embedding = "qwen3-embedding:0.6b"
 fast = "qwen3:4b-instruct"
 
 [generation]
-context_length = 16384
+# Tokens one request may use (instructions, tools, history, tool results and the
+# answer). 32768 leaves room for the caps below; each extra 1K tokens actually
+# sent costs ~14s on this model, an empty window costs nothing.
+context_length = 32768
+fast_context_length = 4096
+embedding_context_length = 4096
 temperature = 0.2
 think = false
 # How long Ollama keeps a model loaded after a request.
@@ -23,12 +28,17 @@ timeout = 15
 [code]
 enabled = true
 extra_roots = []
+# Everything the code and git tools may return during one question (~10K tokens),
+# and the most one git command may return.
+request_budget_chars = 40000
+max_git_chars = 16000
 
 [session]
 enabled = true
 idle_seconds = 7200
-max_messages = 12
-max_chars = 12000
+max_messages = 20
+# The conversation re-sent with every ask (~6K tokens).
+max_chars = 24000
 keep_days = 7
 
 [context]
@@ -94,6 +104,31 @@ name = "tag"
 type = "string"
 description = "filter"
 required = false
+
+[[scripts]]
+name = "followups"
+# $CUSTOM_SCRIPTS is set in ~/.config/zsh/env.local; the tool fails cleanly without it.
+command = ["$CUSTOM_SCRIPTS/followups"]
+timeout = 30
+description = """
+Get my follow-up list: things I still need to act on (mentions, saved messages, starred mail).
+Use this when asked about follow-ups, things waiting on me, or what I need to reply to.
+Not for the Obsidian vault todos; use the todo tool for those.
+Returns open items by default, newest first. Use done for completed items and all for both.
+Each line is: [ ] text <source link>.
+"""
+[[scripts.arguments]]
+name = "status"
+type = "string"
+description = "Which items to return"
+required = false
+enum = ["open", "done", "all"]
+[[scripts.arguments]]
+name = "limit"
+type = "integer"
+description = "Most items to return (default 50)"
+required = false
+flag = "--limit"
 
 [[scripts]]
 name = "pagerduty"

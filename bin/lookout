@@ -13,6 +13,10 @@ while [ -L "$src" ]; do
 done
 root="$(cd "$(dirname "$src")/.." && pwd)"
 
+# Machine-local environment (e.g. CUSTOM_SCRIPTS); optional and untracked.
+# shellcheck source=/dev/null
+[ -f "$HOME/.config/zsh/env.local" ] && . "$HOME/.config/zsh/env.local"
+
 LUFFY="${LUFFY_BIN:-$(command -v luffy || true)}"
 if [ -z "$LUFFY" ]; then
   echo "lookout: luffy is not installed (run ~/.dotfiles/install.sh)" >&2

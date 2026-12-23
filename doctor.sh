@@ -119,6 +119,7 @@ echo
 echo "== local overrides (optional, not tracked by this repo) =="
 
 LOCAL_FILES=(
+	"${HOME}/.config/zsh/env.local"
 	"${HOME}/.config/zsh/zshrc.local"
 	"${HOME}/.config/zsh/alias.local"
 	"${HOME}/.config/zsh/functions.local"
