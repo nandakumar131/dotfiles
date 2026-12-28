@@ -1,0 +1,15 @@
+# Rex project list: "name|directory|layout"  (layouts are in config/rex/layouts)
+# These are the only projects the picker (prefix+t) shows. A machine-local list
+# that is not tracked can go in ~/.config/rex/projects.local. Lines starting with
+# # are ignored.
+
+luffy|~/Codebase/luffy|dev
+dotfiles|~/.dotfiles|agent
+nebula|~/Uber/code/nebula|agent
+hadoop-common|~/Uber/code/hadoop-common|dev
+workspace|~/Uber/workspace|workspace
+
+# Remote projects: a 4th field names a host from `rex hosts`. The session is
+# created on that machine's Rex server; directory is a path there (absolute, or
+# ~ / empty for its home).
+devpod|/home/user/uber/nebula|agent|devpod

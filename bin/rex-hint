@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""rex-hint BLOCK-ID
+
+Hint mode for Rex, like the Alacritty hints in config/alacritty/alacritty.toml.
+Run it in a floating layer placed exactly over a pane (config/rex/init.lua does
+that). It redraws the pane's visible screen with its colours, highlights every
+URL, Jira key, PagerDuty incident and PR number, and puts a short label on each.
+Type a label to open the match with bin/router; type it in capitals to copy it
+instead. Esc or Ctrl-C cancels.
+
+  ctrl+shift+o   (same key as Alacritty)
+
+Keep JIRA_PROJECTS in step with the regex in alacritty.toml.
+"""
+import itertools
+import json
+import os
+import re
+import subprocess
+import sys
+import termios
+import tty
+import unicodedata
+
+ROUTER = os.environ.get("ROUTER") or os.path.expanduser("~/.dotfiles/bin/router")
+JIRA_PROJECTS = ("HDFS|HINFRA|DATAMESH|DEPENDREQ|UPA|URP|PLANPLAT|DLM|CLOUDMIG|"
+                 "SSD40M|TSTPGM|YARNRED|HDFSRED|SO|IAM")
+URL = r"https?://[^\s<>\"'`]+"
+RE_ALL = re.compile(rf"{URL}|\b(?:{JIRA_PROJECTS})-\d+\b|#\d{{9}}\b|#\d{{2}}\b")
+# Home-row first. "q" is left out because it is not a label; Esc cancels.
+ALPHABET = "asdfghjklwertyuiopzxcvbnm"
+
+# Colours (catppuccin mocha): match body, label, and the "no hints" message.
+SGR_RESET = "\x1b[0m"
+SGR_MATCH = "\x1b[0;38;2;17;17;27;48;2;249;226;175m"
+SGR_LABEL = "\x1b[0;1;38;2;17;17;27;48;2;243;139;168m"
+SGR_NOTE = "\x1b[0;1;38;2;17;17;27;48;2;137;180;250m"
+
+REX_DIR = os.path.expanduser(
+    "~/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/"
+    "Rex Server.app/Contents/MacOS")
+if not any(os.access(os.path.join(p, "rex"), os.X_OK) for p in os.environ.get("PATH", "").split(":") if p):
+    os.environ["PATH"] = REX_DIR + ":" + os.environ.get("PATH", "")
+
+
+def rex(*args):
+    return subprocess.run(["rex", *args], capture_output=True, text=True)
+
+
+def die(msg):
+    sys.stderr.write(f"rex-hint: {msg}\n")
+    sys.stderr.flush()
+    import time
+    time.sleep(3)
+    sys.exit(1)
+
+
+# --- reading the pane ---------------------------------------------------------
+
+TOKEN = re.compile(r"\x1b\[([0-9;:?]*)([A-Za-z])|\x1b\].*?(?:\x07|\x1b\\)|\x1b.|(.)", re.S)
+
+
+def char_width(ch):
+    if unicodedata.combining(ch):
+        return 0
+    return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+
+
+def parse_screen(vt, cols, rows):
+    """Turn a `rex capture --format vt` dump into rows x cols cells of (char, sgr).
+
+    The dump only uses SGR colour sequences and cursor-forward (which stands in
+    for runs of blank cells), separated by CR LF. A wide character's second cell
+    holds an empty string so it is skipped when drawing."""
+    lines = vt.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    lines = lines[-rows:]
+    lines = [""] * (rows - len(lines)) + lines
+    grid = []
+    for line in lines:
+        row = [(" ", "")] * cols
+        row = list(row)
+        col, style = 0, ""
+        for m in TOKEN.finditer(line.rstrip("\r")):
+            params, final, ch = m.group(1), m.group(2), m.group(3)
+            if final == "m":
+                seq = m.group(0)
+                style = seq if params in ("", "0") or params.startswith("0;") else style + seq
+            elif final == "C":
+                col += int(params or 1)
+            elif ch is not None and ch != "\r":
+                w = char_width(ch)
+                if w == 0:
+                    continue
+                if col + w > cols:
+                    break
+                row[col] = (ch, style)
+                if w == 2:
+                    row[col + 1] = ("", style)
+                col += w
+        grid.append(row)
+    return grid
+
+
+def find_matches(grid, regex):
+    """Every match as a list of (row, col) cells, bottom of the screen first.
+
+    A row filled to the last column is treated as wrapped onto the next one, so a
+    long URL is still found in one piece."""
+    cols = len(grid[0]) if grid else 0
+    text, where = [], []
+    for r, row in enumerate(grid):
+        for c, (ch, _) in enumerate(row):
+            if ch != "":
+                text.append(ch)
+                where.append((r, c))
+        wrapped = bool(row) and row[-1][0] not in (" ", "") and r + 1 < len(grid)
+        if not wrapped:
+            text.append("\n")
+            where.append(None)
+    s = "".join(text)
+    found = []
+    for m in regex.finditer(s):
+        a, b = m.start(), m.end()
+        if s[a:b].startswith(("http://", "https://")):
+            while b > a and s[b - 1] in ".,;:)]}>":
+                b -= 1
+        cells = [w for w in where[a:b] if w is not None]
+        if cells:
+            found.append((s[a:b], cells))
+    found.sort(key=lambda f: (-f[1][0][0], f[1][0][1]))
+    return found
+
+
+def make_labels(n):
+    if n <= len(ALPHABET):
+        return list(ALPHABET[:n])
+    return ["".join(p) for p in itertools.product(ALPHABET, repeat=2)][:n]
+
+
+# --- drawing ------------------------------------------------------------------
+
+def draw(grid, hints, typed, note=None):
+    out = ["\x1b[2J"]
+    for r, row in enumerate(grid):
+        out.append(f"\x1b[{r + 1};1H")
+        last = None
+        for ch, style in row:
+            if ch == "":
+                continue
+            if style != last:
+                out.append(SGR_RESET + style)
+                last = style
+            out.append(ch)
+        out.append(SGR_RESET)
+    for text, cells, label in hints:
+        if not label.startswith(typed):
+            continue
+        for r, c in cells:
+            ch = grid[r][c][0]
+            out.append(f"\x1b[{r + 1};{c + 1}H{SGR_MATCH}{ch}")
+        shown = label[len(typed):]
+        for i, ch in enumerate(shown[:len(cells)]):
+            r, c = cells[i]
+            out.append(f"\x1b[{r + 1};{c + 1}H{SGR_LABEL}{ch}")
+    if note:
+        r = len(grid)
+        out.append(f"\x1b[{r};1H{SGR_NOTE} {note} {SGR_RESET}")
+    sys.stdout.write("".join(out) + SGR_RESET)
+    sys.stdout.flush()
+
+
+def act(match, copy):
+    if copy:
+        subprocess.run(["pbcopy"], input=match.encode(), check=False)
+    else:
+        subprocess.run([ROUTER, match], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    block = args[0] if args else os.environ.get("REX_BLOCK")
+    if not block:
+        die("no block to scan")
+
+    sess = rex("session", "inspect", "--json")
+    try:
+        sid = json.loads(sess.stdout)["session_id"]
+        size = json.loads(rex("api", "call", "-s", sid, "com.superlogical.terminal.size",
+                              json.dumps({"block_id": block})).stdout)
+        cols, rows = int(size["columns"]), int(size["rows"])
+    except (ValueError, KeyError, TypeError):
+        die("could not read the pane's size")
+    cap = rex("capture", "-s", sid, "-b", block, "--format", "vt")
+    if cap.returncode != 0:
+        die("could not read the pane")
+
+    grid = parse_screen(cap.stdout, cols, rows)
+    found = find_matches(grid, RE_ALL)
+    labels = make_labels(len(found))
+    hints = [(t, cells, lab) for (t, cells), lab in zip(found, labels)]
+
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+    sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[?7l")
+    try:
+        tty.setraw(fd)
+        if not hints:
+            draw(grid, [], "", note="no links, Jira keys or PRs on this screen")
+            import time
+            time.sleep(1.0)
+            return
+        draw(grid, hints, "")
+        typed = ""
+        while True:
+            data = os.read(fd, 32)
+            if os.environ.get("REX_HINT_DEBUG"):
+                with open(os.environ["REX_HINT_DEBUG"], "ab") as dbg:
+                    dbg.write(repr(data).encode() + b"\n")
+            if not data or data[:1] in (b"\x1b", b"\x03", b"\x04"):
+                return
+            for ch in data.decode("utf-8", "ignore"):
+                if not ch.isalpha():
+                    continue
+                typed += ch.lower()
+                copy = ch.isupper()
+                live = [h for h in hints if h[2].startswith(typed)]
+                if not live:
+                    typed = ""
+                elif len(live) == 1 and live[0][2] == typed:
+                    act(live[0][0], copy)
+                    return
+                draw(grid, hints, typed)
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+        sys.stdout.write("\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l")
+        sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

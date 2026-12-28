@@ -1,0 +1,16 @@
+# Rex project layouts: "name|first-command|steps"
+#
+# Each project session starts with one shell. The first-command is typed into it
+# (empty = just a shell). Each step then splits the block created by the
+# previous step:   side:percent:command   (separated by ';')
+#   side     right | left | above | below
+#   percent  size of the NEW block
+#   command  typed into the new shell (empty = just a shell)
+# Commands are typed into a normal interactive shell, so quitting one (e.g. nvim)
+# leaves you at a prompt. Lines starting with # are ignored.
+
+shell||
+dev|repo-brief
+workspace|lookout|
+agent|claude --continue|right:40:
+review|lazygit|right:40:

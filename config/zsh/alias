@@ -42,14 +42,15 @@ elif command -v xsel >/dev/null 2>&1; then
   alias c='xsel --clipboard --input'
 fi
 
-# tmux
-alias xls='tmux ls'
-alias xa='tmux attach -t'
-alias xd='tmux detach'
-
 # todo
 alias today='${HOME}/.dotfiles/bin/todo today | mdcat --columns 150'
 alias review='${HOME}/.dotfiles/bin/todo review | mdcat --columns 150'
 alias inprogress='${HOME}/.dotfiles/bin/todo inprogress | mdcat --columns 150'
 alias todo='${HOME}/.dotfiles/bin/todo | mdcat --columns 150'
+
+# browse with fzf and open a link from the chosen items
+alias today-open='_open_links today first ${HOME}/.dotfiles/bin/todo today'
+alias review-open='_open_links review first ${HOME}/.dotfiles/bin/todo review'
+alias inprogress-open='_open_links inprogress first ${HOME}/.dotfiles/bin/todo inprogress'
+alias todo-open='_open_links todo first ${HOME}/.dotfiles/bin/todo'
 

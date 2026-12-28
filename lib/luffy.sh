@@ -14,10 +14,10 @@
 #               Luffy why it failed and how to fix it.
 #               Start the line with "/think " to make Luffy reason before it
 #               answers: slower, for hard questions (also `lask --think ...`).
-#   Alt-a       view the latest answer (tmux popup, or a pager outside tmux).
+#   Alt-a       view the latest answer (tmux/Rex popup, or a pager elsewhere).
 #
-# Luffy remembers the conversation per terminal session (the tmux session name,
-# or the tty outside tmux), so a follow-up question works: Alt-Enter again.
+# Luffy remembers the conversation per terminal session (the tmux session name or
+# Rex session label, or the tty elsewhere), so a follow-up question works: Alt-Enter again.
 #   lreset   clear this session's conversation and this pane's terminal snapshot.
 #            The conversation also expires after 2 hours idle.
 #
@@ -85,7 +85,20 @@ _luffy_latest() {
     [[ -n $REPLY ]]
 }
 
-# Render a saved answer in a tmux popup, or a pager outside tmux.
+# Open "$1" (a shell command) in a floating Rex layer; closes when it exits.
+# Fails (non-zero) outside Rex or if the server refuses, so callers can fall back.
+_luffy_rex_popup() {
+    [[ -n ${REX_BLOCK:-} ]] && (( $+commands[rex] )) || return 1
+    local sid cmd=$1
+    sid=$(command rex session inspect --json 2>/dev/null \
+        | sed -n 's/^ *"session_id": *"\([^"]*\)".*/\1/p' | head -1)
+    [[ -n $sid ]] || return 1
+    cmd=${cmd//\\/\\\\}; cmd=${cmd//\"/\\\"}
+    command rex api call -s "$sid" session.new_layer '{"bounds":[0.05,0.075,0.9,0.85],"focus":true,"layout":{"block":{"flavor":"com.superlogical.terminal.shell","options":{"command":["zsh","-lc","'"$cmd"'"],"shell":"none"}}}}' \
+        >/dev/null 2>&1
+}
+
+# Render a saved answer in a tmux/Rex popup, or a pager elsewhere.
 _luffy_show() {
     local file=$1
     _LUFFY_UNSEEN=0
@@ -93,6 +106,8 @@ _luffy_show() {
     if [[ -n ${TMUX:-} ]]; then
         command tmux display-popup -E -w 90% -h 85% -b rounded -T ' luffy answer (q: close) ' \
             "${(q)LUFFY_BIN} --render ${(q)file} | less -R"
+    elif _luffy_rex_popup "${(q)LUFFY_BIN} --render ${(q)file} | less -R"; then
+        :
     else
         "$LUFFY_BIN" --render "$file" | less -RFX
     fi
@@ -329,7 +344,7 @@ lask() {
 
     if (( cancel )); then
         _luffy_cancel "$file" $fd
-        print -P "  %F{8}✘ Luffy request cancelled%f"
+        print -P "  %F{#9399b2}✘ Luffy request cancelled%f"
     elif (( finished )); then
         [[ -z $rc ]] && read -r -u $fd rc
         exec {fd}<&-
@@ -338,7 +353,7 @@ lask() {
         # Hand the prompt back now; the zle -F handler announces the answer.
         _LUFFY_JOBS[$fd]="${seq}"$'\t'"${oneline}"
         zle -F $fd _luffy-ask-done 2>/dev/null
-        print -P "  %F{8}⏳ Luffy is still working. You'll get a notice when it's ready%f"
+        print -P "  %F{#9399b2}⏳ Luffy is still working. You'll get a notice when it's ready%f"
     fi
     return 0
 }
@@ -384,6 +399,11 @@ _luffy_init_session() {
     if [[ -n ${TMUX:-} ]]; then
         sess=$(command tmux display-message -p '#S' 2>/dev/null)
         pane=${TMUX_PANE#%}
+    elif [[ -n ${REX_BLOCK:-} ]] && (( $+commands[rex] )); then
+        sess=$(command rex session inspect --json 2>/dev/null \
+            | sed -n 's/^ *"label": *"\([^"]*\)".*/\1/p' | head -1)
+        pane=${REX_BLOCK#block:}; pane=${pane[-12,-1]}
+        [[ -n $sess ]] || sess=${TTY:t}
     else
         sess=${TTY:t}
     fi
@@ -447,7 +467,7 @@ _luffy_after_command() {
     [[ ${LUFFY_HINT:-1} == 0 ]] && return 0
     [[ $_LUFFY_HINT_QUIET_STATUS == *" $status_ "* ]] && return 0
     [[ $_LUFFY_HINT_QUIET_CMDS == *" $first "* ]] && return 0
-    print -P "%F{8}  ↳ exit ${status_} · Alt-Enter asks Luffy why%f"
+    print -P "%F{#9399b2}  ↳ exit ${status_} · Alt-Enter asks Luffy why%f"
 }
 
 _luffy_is_known_command() {
@@ -467,7 +487,7 @@ command_not_found_handler() {
             print -rl -- ${(k)commands} ${(k)aliases} ${(k)functions} ${(k)builtins} |
                 "$LUFFY_BIN" --suggest "$*" --wait "${LUFFY_SUGGEST_WAIT:-3}" 2>/dev/null
         )
-        [[ -n $hint ]] && print -ru2 -P "%F{8}  ↳ ${hint//\%/%%}%f"
+        [[ -n $hint ]] && print -ru2 -P "%F{#9399b2}  ↳ ${hint//\%/%%}%f"
     fi
     return 127
 }
@@ -571,8 +591,8 @@ luffy-view-widget() {
         zle -M "luffy: no saved answers yet (Alt-Enter asks one)"
         return 0
     fi
-    if [[ -n ${TMUX:-} ]]; then
-        # The popup is drawn by tmux, so the prompt underneath is untouched.
+    if [[ -n ${TMUX:-} || -n ${REX_BLOCK:-} ]]; then
+        # The popup is drawn by tmux/Rex, so the prompt underneath is untouched.
         _luffy_show "$REPLY"
         zle reset-prompt 2>/dev/null    # the "answer waiting" marker is gone
     else

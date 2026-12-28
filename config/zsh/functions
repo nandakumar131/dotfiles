@@ -49,3 +49,39 @@ zle -N inline-replace
 bindkey -M emacs '^[r' inline-replace
 bindkey -M emacs '®' inline-replace
 
+# Run a command that lists Markdown items, pick from them with fzf (Tab selects
+# several) and open a link from each pick in the browser. Only lines that contain a
+# link are offered. Rows are shown rendered with mdcat (the raw line stays in a hidden
+# first column, which is where the link is taken from).
+#   _open_links <prompt> <first|last> <command> [args...]
+# `first`/`last` chooses which link of a line to open. The command is run here, not
+# piped in: when this function is the last stage of a pipeline whose first stage is
+# an external program, zsh puts the shell in the background for the terminal and
+# fzf then fails with "input/output error".
+_open_links() {
+  local prompt=$1 mode=$2 list rendered rows pick
+  shift 2
+  list=$("$@" | grep -E 'https?://') || { print -u2 "nothing with a link to open"; return 1 }
+  rows=$list
+  if (( $+commands[mdcat] )); then
+    # One mdcat run for all items (wide enough that none wraps). Strip the OSC 8
+    # link escapes, which fzf cannot draw, and the blank lines; keep colours.
+    rendered=$(print -r -- "$list" | command mdcat --ansi --theme solarized-dark --columns 2000 \
+      | perl -pe 's/\e\]8;;.*?\e\\//g' | sed '/^[[:space:]]*$/d')
+    # Only trust it when every item became exactly one line.
+    if (( ${#${(f)rendered}} == ${#${(f)list}} )); then
+      rows=$(paste -d $'\t' <(print -r -- "$list") <(print -r -- "$rendered"))
+    fi
+  fi
+  [[ $rows == *$'\t'* ]] || rows=$(print -r -- "$list" | awk '{print $0 "\t" $0}')
+  pick=$(print -r -- "$rows" | fzf -m --ansi --reverse --no-sort --delimiter=$'\t' --with-nth=2 \
+    --prompt="$prompt> " --header="Enter: open · Tab: select more · Esc: cancel" \
+    --preview='echo {2}' --preview-window=down,4,wrap) || return 0
+  print -r -- "$pick" | cut -f1 | awk -v mode="$mode" '
+    { s = $0; u = ""
+      while (match(s, /https?:\/\/[^] )>"]+/)) {
+        u = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
+        if (mode == "first") break
+      }
+      if (u != "") print u }' | xargs -n1 open
+}

@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# rex-project: fuzzy-pick a project and jump to its Rex session, creating it
+# with a saved layout when it does not exist yet (the tmux `sesh` equivalent).
+#
+#   rex-project              pick interactively (prefix+t in config/rex/init.lua)
+#   rex-project NAME         open/switch to the saved project NAME
+#
+# Projects:  config/rex/projects (+ ~/.config/rex/projects.local). A project can
+#            name a host from `rex hosts` (e.g. devpod); its session then lives
+#            on that machine's Rex server.
+# Layouts:   config/rex/layouts
+set -u
+
+PROGRAM_NAME=${0##*/}
+DOTFILES=${DOTFILES_DIR:-$HOME/.dotfiles}
+PROJECTS_FILE=$DOTFILES/config/rex/projects
+LOCAL_PROJECTS_FILE=$HOME/.config/rex/projects.local
+LAYOUTS_FILE=$DOTFILES/config/rex/layouts
+
+# Popups and other minimal environments may not have rex on PATH.
+command -v rex >/dev/null 2>&1 ||
+  PATH="$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS:$PATH"
+
+fail() { echo "$PROGRAM_NAME: $*" >&2; sleep 4; exit 1; }
+for tool in rex jq fzf; do command -v "$tool" >/dev/null 2>&1 || fail "'$tool' is required"; done
+
+expand_home() { case "$1" in "~"|"~/"*) printf '%s\n' "$HOME${1#\~}" ;; *) printf '%s\n' "$1" ;; esac; }
+strip() { grep -hEv '^[[:space:]]*(#|$)' "$@" 2>/dev/null; }
+
+# name<TAB>dir<TAB>layout<TAB>host, for each configured project. Local projects
+# are hidden when their directory is missing; a remote project's directory is a
+# path on that host (absolute, or ~ / empty for its home) and is not checked.
+list_projects() {
+  local name dir layout host
+  while IFS='|' read -r name dir layout host; do
+    [ -n "$name" ] || continue
+    if [ -z "$host" ]; then
+      dir=$(expand_home "$dir")
+      [ -d "$dir" ] || continue
+    fi
+    printf '%s\t%s\t%s\t%s\n' "$name" "${dir:-~}" "${layout:-shell}" "$host"
+  done < <(strip "$PROJECTS_FILE" "$LOCAL_PROJECTS_FILE")
+}
+
+# Each row is shown as aligned columns (name, @host, directory) built here, so
+# local and remote rows line up. The real fields ride along after the display
+# column, hidden from view, and are all that is printed on selection.
+pick() {
+  list_projects |
+    awk -F'\t' '{ printf "%-18s %-10s %s\t%s\n", $1, ($4 != "" ? "@" $4 : ""), $2, $0 }' |
+    fzf --delimiter=$'\t' --with-nth=1 --reverse \
+      --prompt '⚡ project> ' --border-label ' rex projects ' \
+      --preview 'printf "layout: %s   host: %s\n" {4} {5}' --preview-window 'down,1' |
+    cut -f2-
+}
+
+# The Rex app's client on the project's server (it is a separate client on each
+# server it is connected to), needed to switch which session is on screen.
+app_client() {
+  rx client ls --json 2>/dev/null |
+    jq -r '(.clients // .)[] | select(.info.kind == "app") | .client_id' 2>/dev/null | head -1
+}
+
+# Print a saved layout line "first|steps" for NAME (falls back to a plain shell).
+layout_for() {
+  local want=$1 n first steps
+  while IFS='|' read -r n first steps; do
+    [ "$n" = "$want" ] && { printf '%s|%s\n' "$first" "$steps"; return; }
+  done < <(strip "$LAYOUTS_FILE")
+  printf '|\n'
+}
+
+# rex on the project's host: HOST is empty for local projects, else a name from
+# `rex hosts`, whose Rex server owns the session.
+HOST=""
+SERVER=""   # what to pass to -S: the fast tunnel socket if found, else the host label
+rx() { if [ -n "$SERVER" ]; then rex -S "$SERVER" "$@"; else rex "$@"; fi; }
+
+# The Rex app keeps an SSH tunnel open to each host it is connected to, exposed
+# as a unix socket. Talking to that socket takes ~0.2s, against ~5s for a CLI call
+# that sets up its own SSH connection. Print the socket's address for HOST, or
+# nothing if the app has no live tunnel (the caller then falls back to the label).
+fast_server() {
+  local host=$1 endpoint sock addr
+  endpoint=$(rex hosts list --json 2>/dev/null |
+    jq -r --arg h "$host" '.hosts[] | select(.host.label == $h) | .host.endpoints[0]' | head -1)
+  [ -n "$endpoint" ] || return 0
+  sock=$(ps -axo command | grep -F -- "-- $endpoint" | grep -F -- "ssh -N" |
+    sed -n 's|.* -L \(.*\.sock\):[^ ]*server\.sock -- .*|\1|p' | head -1)
+  [ -n "$sock" ] && [ -S "$sock" ] || return 0
+  addr="unix://${sock// /%20}"
+  rex -S "$addr" --timeout 3s whoami >/dev/null 2>&1 && printf '%s\n' "$addr"
+}
+
+# Progress goes to stderr, so it shows in the popup (stdout carries results).
+# Remote calls each open a fresh SSH connection (a few seconds apiece), so a
+# remote project is slow: independent calls run in parallel to keep it short.
+say() { printf '%s\n' "$*" >&2; }
+
+# type_into SESSION BLOCK COMMAND: type a command into a block and press Enter
+# (a trailing CR submits it). No-op when empty. Blocks are only addressable
+# within their session.
+type_into() {
+  [ -n "$3" ] || return 0
+  rx send -s "$1" -b "$2" "$3"$'\r'
+}
+
+create_session() {
+  local name=$1 dir=$2 layout=$3 spec first steps out sid block step side pct cmd
+  local -a cwd=() typing=()
+  spec=$(layout_for "$layout"); first=${spec%%|*}; steps=${spec#*|}
+  # Remote home ("~" or empty) is the default directory, so pass no --cwd.
+  case "$dir" in ""|"~") ;; *) cwd=(--cwd "$dir") ;; esac
+
+  say "Creating session '$name'..."
+  out=$(rx new "$name" "${cwd[@]+"${cwd[@]}"}" --json) || fail "could not create session '$name'"
+  sid=$(jq -r '.session_id' <<<"$out")
+  block=$(jq -r '.initial_windows[0].block_ids[0]' <<<"$out")
+  # Typing doesn't gate the next split, so it runs alongside the layout steps.
+  type_into "$sid" "$block" "$first" & typing+=($!)
+
+  local IFS=';'
+  for step in $steps; do
+    IFS=':' read -r side pct cmd <<<"$step"
+    [ -n "$side" ] || continue
+    say "Adding pane ($side)..."
+    block=$(rx split -s "$sid" -b "$block" --split "$side" --ratio "${pct:-50}" \
+      "${cwd[@]+"${cwd[@]}"}" --focus=false --json | jq -r '.block_ids[0]') ||
+      fail "layout step '$step' failed"
+    IFS=$' \t\n' type_into "$sid" "$block" "$cmd" & typing+=($!)
+  done
+  wait "${typing[@]}" 2>/dev/null
+  printf '%s\n' "$sid"
+}
+
+# switch_to SESSION-ID APP-CLIENT-ID
+switch_to() {
+  [ -n "$2" ] || fail "no Rex app client is connected${HOST:+ on $HOST}"
+  rx -C "$2" do session.select session_id="$1" >/dev/null || fail "could not switch to the session"
+}
+
+main() {
+  local line name dir layout sid client tmp
+  if [ $# -gt 0 ]; then
+    line=$(list_projects | awk -F'\t' -v n="$1" '$1 == n { print; exit }')
+    [ -n "$line" ] || fail "no project named '$1'"
+  else
+    line=$(pick)
+  fi
+  [ -n "$line" ] || exit 0
+  IFS=$'\t' read -r name dir layout HOST <<<"$line"
+
+  tmp=$(mktemp -d) && trap "rm -rf '$tmp'" EXIT
+  if [ -n "$HOST" ]; then
+    SERVER=$(fast_server "$HOST")
+    if [ -z "$SERVER" ]; then
+      SERVER=$HOST
+      say "Rex has no open connection to $HOST; connecting over SSH (a few seconds per call)..."
+    fi
+  fi
+  say "Opening '$name'${HOST:+ on $HOST}..."
+  # Existing session and the app client are independent lookups: ask together.
+  rx session ls --json >"$tmp/sessions" 2>"$tmp/err" &
+  app_client >"$tmp/client" &
+  wait
+  [ -s "$tmp/sessions" ] || fail "cannot reach ${HOST:-Rex}: $(head -1 "$tmp/err")"
+
+  sid=$(jq -r --arg n "$name" '(.sessions // .)[] | select(.label == $n) | (.session_id // .id)' \
+    <"$tmp/sessions" | head -1)
+  client=$(<"$tmp/client")
+  [ -n "$sid" ] || sid=$(create_session "$name" "$dir" "$layout")
+  [ -n "$sid" ] || exit 1
+  switch_to "$sid" "$client"
+}
+
+main "$@"

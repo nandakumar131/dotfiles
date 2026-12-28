@@ -229,8 +229,61 @@ bindkey ' ' magic-space
 export SDKMAN_DIR="$HOME/.sdkman"
 [[ -s "$HOME/.sdkman/bin/sdkman-init.sh" ]] && source "$HOME/.sdkman/bin/sdkman-init.sh"
 
+# Rex: record each pane's cwd so popups (config/rex/init.lua) can start there.
+if [[ -n ${REX_BLOCK:-} ]]; then
+	_rex_cwd_file="${XDG_CACHE_HOME:-$HOME/.cache}/rex/cwd.${REX_BLOCK#block:}"
+	mkdir -p -- "${_rex_cwd_file:h}"
+	_rex_record_cwd() { print -r -- "$PWD" >| "$_rex_cwd_file" }
+	autoload -Uz add-zsh-hook
+	add-zsh-hook chpwd _rex_record_cwd
+	_rex_record_cwd
+
+	# Ctrl-L: zsh's clear-screen sends ESC[2J, which garbles Rex's scrollback.
+	# Instead push the visible screen into scrollback with newlines, then redraw
+	# the prompt at the top. Nothing is erased, so you can still scroll up.
+	_rex_clear_screen() {
+		print -n "\e[${LINES};1H"        # bottom row
+		printf '\n%.0s' {1..$LINES}      # scroll the whole screen into history
+		print -n "\e[H"                  # home
+		zle reset-prompt
+	}
+	zle -N _rex_clear_screen
+	bindkey '^L' _rex_clear_screen
+
+	# Tell Rex when a long command finishes (OSC 7501 "done"/"error"): it marks the
+	# tab/session and can raise a system notification when you are looking elsewhere.
+	# REX_NOTIFY_AFTER=<seconds> sets the threshold (default 30; 0 turns this off).
+	# Interactive programs are skipped (REX_NOTIFY_SKIP); agents report themselves
+	# with bin/rex-status from their hooks.
+	zmodload zsh/datetime
+	typeset -g REX_NOTIFY_SKIP=" nvim vim vi less man more ssh mosh top htop btop watch tail fzf lazygit tig claude codex opencode rex sesh sleep "
+	typeset -gi _rex_cmd_start=0
+	typeset -g _rex_cmd_text=""
+	_rex_notify_preexec() {
+		_rex_cmd_start=$EPOCHSECONDS
+		_rex_cmd_text=${${1//$'\n'/ }[1,60]}
+	}
+	_rex_notify_precmd() {
+		local rc=$?    # first, so nothing can change it
+		(( _rex_cmd_start )) || return 0
+		local took=$(( EPOCHSECONDS - _rex_cmd_start )) first=${${(z)_rex_cmd_text}[1]}
+		_rex_cmd_start=0
+		local after=${REX_NOTIFY_AFTER:-30}
+		(( after > 0 && took >= after )) || return 0
+		[[ $REX_NOTIFY_SKIP == *" $first "* ]] && return 0
+		(( rc == 130 )) && return 0    # Ctrl-C
+		local dur state msg
+		(( took >= 60 )) && dur="$(( took / 60 ))m $(( took % 60 ))s" || dur="${took}s"
+		if (( rc == 0 )); then state=done; msg="${_rex_cmd_text} (${dur})"
+		else state=error; msg="${_rex_cmd_text} failed: exit ${rc} (${dur})"; fi
+		printf '\e]7501;state=%s:msg=%s\e\\' "$state" "$(print -rn -- "$msg" | base64 | tr -d '\n')"
+	}
+	add-zsh-hook preexec _rex_notify_preexec
+	add-zsh-hook precmd _rex_notify_precmd
+fi
+
 # banner: skip inside tmux so every new pane/window starts instantly
-if [[ -z ${TMUX:-} ]] && (( $+commands[fortune] && $+commands[cowsay] && $+commands[lolcat] )); then
+if [[ -z ${TMUX:-} && -z ${REX_BLOCK:-} ]] && (( $+commands[fortune] && $+commands[cowsay] && $+commands[lolcat] )); then
 	fortune "$HOME/.dotfiles/lib/fortune" | cowsay -f tux | lolcat
 fi
 

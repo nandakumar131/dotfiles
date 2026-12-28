@@ -305,7 +305,6 @@ render_tsv_table() {
       if (theme == "members" && (heading == "NICKNAME" || heading == "NAME")) return paint("1;96", padded)
       if (theme == "oncall") {
         if (heading == "LEVEL") return paint("1;97", padded)
-        if (heading == "ESCALATION POLICY") return paint("1;94", padded)
         if (heading == "USER") return paint("1;96", padded)
         if (heading == "SCHEDULE") return paint("1;94", padded)
         if (heading == "START" || heading == "END") return paint("2;37", padded)
@@ -860,7 +859,8 @@ print_oncalls() {
     return
   fi
   print_banner 'ROOTLY ON-CALL' "Generated: $(date '+%Y-%m-%d %H:%M:%S')"
-  { printf 'LEVEL\tESCALATION POLICY\tUSER\tSCHEDULE\tSTART\tEND\n'; printf '%s\n' "$rows"; } \
+  # The escalation policy is still in the plain/TSV output; the table omits it.
+  { printf 'LEVEL\tUSER\tSCHEDULE\tSTART\tEND\n'; printf '%s\n' "$rows" | cut -f1,3-; } \
     | render_tsv_table 'CURRENT ON-CALL' 'oncall'
 }
 
