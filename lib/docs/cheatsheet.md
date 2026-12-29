@@ -138,6 +138,7 @@ To hide a section, add `<!-- disabled -->` to its `##` heading.
 | git-log | Custom git log viewer | git-log | custom |
 | todo | Task lists from the Obsidian vault | todo | custom |
 | lookout | Daily dashboard: tasks, on-call, alerts, Jiras + Luffy's note (`--no-note` skips it) | luffy | custom |
+| oncall-board | On-call only: who is on call, your upcoming shifts, high-severity Rootly alerts, all follow-ups with Slack/mail links (`--open N` opens one) | luffy | custom |
 | repo-brief | This repo at a glance: branch, changes, commits, PRs, todos (`--note` adds Luffy's) | luffy | custom |
 | lcommit | Luffy drafts a commit message for staged changes; your editor confirms | luffy | custom |
 | lreview | Luffy reviews uncommitted changes, thinking on (`--staged`, or `lreview main` for the branch) | luffy | custom |

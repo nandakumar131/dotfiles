@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# On-call board: who is on call, every open Rootly alert and every follow-up, and
+# nothing else. Lookout's on-call corner on its own, with no model involved.
+# The work is in lib/oncall_board.py (it reuses lib/lookout.py's parsing).
+
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  dir="$(cd "$(dirname "$src")" && pwd)"
+  src="$(readlink "$src")"
+  case "$src" in /*) ;; *) src="$dir/$src" ;; esac
+done
+root="$(cd "$(dirname "$src")/.." && pwd)"
+
+# Machine-local environment (CUSTOM_SCRIPTS for the followups script); optional.
+# shellcheck source=/dev/null
+[ -f "$HOME/.config/zsh/env.local" ] && . "$HOME/.config/zsh/env.local"
+
+# Needs Python with `rich`. Luffy's own Python has it; its launcher's first line names it.
+py=""
+LUFFY="${LUFFY_BIN:-$(command -v luffy || true)}"
+[ -n "$LUFFY" ] && py="$(head -n 1 "$LUFFY" | sed -n 's/^#![[:space:]]*//p')"
+if [ -z "$py" ] || [ ! -x "${py%% *}" ] || ! "${py%% *}" -c 'import rich' 2>/dev/null; then
+  py="python3"
+  "$py" -c 'import rich' 2>/dev/null || { echo "oncall-board: needs Python with 'rich' (it ships with Luffy)" >&2; exit 1; }
+fi
+
+exec ${py%% *} "$root/lib/oncall_board.py" "$@"

@@ -39,6 +39,7 @@ _rootly() {
       local -a commands=(
         'list:show the alert/incident dashboard'
         'oncall:show who is on call now'
+        'shifts:list your upcoming on-call shifts (TSV)'
         'ack:acknowledge alerts'
         'analyze:analyze alerts with AI'
         'open:open an alert/incident in your browser'
@@ -68,6 +69,12 @@ _rootly() {
             '(-h --help)'{-h,--help}'[show help]' \
             '(--dashboard)'{--plain,--script,--tsv}'[emit tab-separated values only]' \
             '(--plain --script --tsv)--dashboard[force the full dashboard]'
+          ;;
+        shifts)
+          _arguments \
+            '--user[team_members nickname (default: me_nickname)]:nickname' \
+            '--days[how far ahead to look, 1-60]:days' \
+            '(-h --help)'{-h,--help}'[show help]'
           ;;
         ack)
           _arguments \

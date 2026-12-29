@@ -7,7 +7,8 @@ luffy|~/Codebase/luffy|dev
 dotfiles|~/.dotfiles|agent
 nebula|~/Uber/code/nebula|agent
 hadoop-common|~/Uber/code/hadoop-common|dev
-workspace|~/Uber/workspace|workspace
+workspace|~/Workspace|workspace
+on-call|~/Uber/on-call|oncall
 
 # Remote projects: a 4th field names a host from `rex hosts`. The session is
 # created on that machine's Rex server; directory is a path there (absolute, or

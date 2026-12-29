@@ -39,7 +39,7 @@ BIN = Path(os.environ.get("LOOKOUT_BIN_DIR") or Path(__file__).resolve().parent.
 CUSTOM_SCRIPTS = os.environ.get("CUSTOM_SCRIPTS", "")
 FOLLOWUPS = os.path.join(os.path.expanduser(CUSTOM_SCRIPTS), "followups") if CUSTOM_SCRIPTS else ""
 HAVE_FOLLOWUPS = bool(FOLLOWUPS) and os.access(FOLLOWUPS, os.X_OK)
-MAX_WIDTH = 120
+MAX_WIDTH = int(os.environ.get("LOOKOUT_MAX_WIDTH", "160"))  # both dashboards; the terminal width caps it
 NOTE_TIMEOUT = 120
 
 # --------------------------------------------------------------------------- data

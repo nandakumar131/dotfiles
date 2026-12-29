@@ -6,9 +6,10 @@
 # Start a line with "@<tool> " to list it only when that tool is installed.
 
 @luffy 🔭 lookout (daily dashboard) |lookout
+@luffy 🧭 on-call board |oncall-board
 @luffy 🧭 repo brief |repo-brief
 @luffy 🔎 review my changes |lreview
 @luffy ✍ commit message (staged) |lcommit
  jira dashboard|jira list
- open pagerduty|pagerduty open --urgency high
+ open rootly|rootly open --urgency high
  on-call who|pagerduty oncall

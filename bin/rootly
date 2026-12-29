@@ -65,6 +65,7 @@ Usage:
 Commands:
   list       Show the alert/incident dashboard (default: active alerts)
   oncall     Show who is on call now (best effort, see --help)
+  shifts     List your upcoming on-call shifts (TSV)
   ack        Acknowledge alerts (by short ID, or interactive picker)
   analyze    Analyze alerts with AI (summary, likely cause, next steps)
   open       Open an alert/incident in your browser (interactive picker)
@@ -138,6 +139,23 @@ run with --raw to dump the JSON and adjust the jq in print_oncalls if needed.
   --schedule-id ID     Repeat/commas. Default: schedule_ids from config
   --team-id ID         Repeat/commas. Default: team_ids from config
   --raw                Print the API response JSON and exit
+USAGE
+}
+
+usage_shifts() {
+  cat <<USAGE
+Usage:
+  $PROGRAM_NAME shifts [--user NICKNAME] [--days N]
+
+Prints upcoming on-call shifts as tab-separated lines, soonest first:
+  START  END  SCHEDULE  OVERRIDE(yes|no)
+
+Calls GET /v1/shifts filtered to one user and to the next N days, and names the
+schedules from GET /v1/schedules. One line per Rootly shift: a rotation that
+covers every night is many short lines, so merge them if you want blocks.
+
+  --user NICKNAME   A team_members nickname. Default: me_nickname from the config
+  --days N          How far ahead to look, 1-60 (Rootly allows 2 months). Default: 60
 USAGE
 }
 
@@ -1454,6 +1472,73 @@ cmd_analyze() {
   rm -rf "$tmp_dir"
 }
 
+cmd_shifts() {
+  local nickname="" days=60 user_id from to page=1 next url http_code tmp_dir names_file
+
+  while (( $# > 0 )); do
+    case "$1" in
+      --user)
+        (( $# >= 2 )) || fail '--user requires a nickname'
+        nickname=$2; shift ;;
+      --days)
+        (( $# >= 2 )) || fail '--days requires a number'
+        days=$2; shift ;;
+      -h|--help) usage_shifts; exit 0 ;;
+      *) fail "Unknown option: $1" ;;
+    esac
+    shift
+  done
+  [[ "$days" =~ ^[1-9][0-9]*$ ]] || fail '--days must be a positive integer'
+  (( days <= 60 )) || fail '--days cannot exceed 60 (Rootly limits a shift query to 2 months)'
+
+  check_common
+  nickname=${nickname:-$ROOTLY_ME_NICKNAME}
+  user_id=$(member_user_id "$nickname") || fail "No team_members entry for '$nickname' in $ROOTLY_CONFIG_FILE"
+
+  from=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  to=$(date -u -v+"${days}"d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "+${days} days" +%Y-%m-%dT%H:%M:%SZ)
+
+  tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/rootly-shifts.XXXXXX") || fail 'Unable to create temporary directory'
+  trap "rm -rf '$tmp_dir'" EXIT
+  names_file="$tmp_dir/schedules.json"
+
+  url="${ROOTLY_API_URL%/}/v1/schedules"
+  http_code=$(curl -sS --retry 3 --retry-delay 2 --retry-all-errors -o "$names_file" -w '%{http_code}' -G "$url" \
+    -H 'Accept: application/vnd.api+json' -H "Authorization: Bearer $ROOTLY_API_TOKEN" \
+    --data-urlencode 'page[size]=100') || fail "Unable to connect to $url"
+  case "$http_code" in
+    2??) ;;
+    *) fail "Rootly API returned HTTP $http_code: $(api_error_message "$names_file")" ;;
+  esac
+
+  url="${ROOTLY_API_URL%/}/v1/shifts"
+  while :; do
+    http_code=$(curl -sS --retry 3 --retry-delay 2 --retry-all-errors -o "$tmp_dir/page.json" -w '%{http_code}' -G "$url" \
+      -H 'Accept: application/vnd.api+json' -H "Authorization: Bearer $ROOTLY_API_TOKEN" \
+      --data-urlencode "from=$from" --data-urlencode "to=$to" \
+      --data-urlencode "user_ids[]=$user_id" \
+      --data-urlencode 'page[size]=100' --data-urlencode "page[number]=$page") || fail "Unable to connect to $url"
+    case "$http_code" in
+      2??) ;;
+      *) fail "Rootly API returned HTTP $http_code: $(api_error_message "$tmp_dir/page.json")" ;;
+    esac
+    jq -e . "$tmp_dir/page.json" >/dev/null 2>&1 || fail 'Rootly returned invalid JSON'
+    jq -r --slurpfile sched "$names_file" '
+      ($sched[0].data | map({key: .id, value: .attributes.name}) | from_entries) as $names
+      | .data[]
+      | [.attributes.starts_at, .attributes.ends_at,
+         ($names[.attributes.schedule_id] // "unknown schedule"),
+         (if .attributes.is_override then "yes" else "no" end)]
+      | @tsv' "$tmp_dir/page.json" >> "$tmp_dir/rows.tsv"
+    next=$(jq -r '.meta.next_page // empty' "$tmp_dir/page.json")
+    [[ -n "$next" ]] || break
+    page=$next
+  done
+
+  [[ -f "$tmp_dir/rows.tsv" ]] && sort "$tmp_dir/rows.tsv"
+  return 0
+}
+
 main() {
   local command=${1:-}
 
@@ -1462,6 +1547,7 @@ main() {
     --version) printf 'rootly %s\n' "$SCRIPT_VERSION"; exit 0 ;;
     list) shift; cmd_list "$@" ;;
     oncall) shift; cmd_oncall "$@" ;;
+    shifts) shift; cmd_shifts "$@" ;;
     ack) shift; cmd_ack "$@" ;;
     analyze) shift; cmd_analyze "$@" ;;
     open) shift; cmd_open "$@" ;;

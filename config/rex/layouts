@@ -12,6 +12,7 @@
 shell||
 dev|repo-brief
 workspace|lookout|
+oncall|oncall-board|
 agent|claude --continue|right:40:
 task||right:40:
 review|lazygit|right:40:
