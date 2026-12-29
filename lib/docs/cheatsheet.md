@@ -56,6 +56,7 @@ To hide a section, add `<!-- disabled -->` to its `##` heading.
 | Prefix H / J / K / L | Resize pane by 5 | rex | custom |
 | Prefix R | Resize mode: h / j / k / l resize, `=` balance, Esc / Enter exit | rex | custom |
 | Prefix g | lazygit popup | rex | custom |
+| Cmd-O | Activity popup | rex | custom |
 | Prefix t | Project picker: Enter opens in Rex, Alt-Enter also opens in Zed (local) | rex + rex-project | custom |
 | Prefix / | Cheatsheet popup | rex | custom |
 | Prefix Space | Launcher: pick a saved command and run it | launcher | custom |

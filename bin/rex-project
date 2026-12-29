@@ -27,56 +27,9 @@ command -v rex >/dev/null 2>&1 ||
 fail() { echo "$PROGRAM_NAME: $*" >&2; sleep 4; exit 1; }
 for tool in rex jq fzf; do command -v "$tool" >/dev/null 2>&1 || fail "'$tool' is required"; done
 
-expand_home() { case "$1" in \~|\~/*) printf '%s\n' "$HOME${1#\~}" ;; *) printf '%s\n' "$1" ;; esac; }
 strip() { grep -hEv '^[[:space:]]*(#|$)' "$@" 2>/dev/null; }
 
-# Read Git's NUL-delimited records without evaluating path or branch text.
-# Fields: path, short branch (empty when detached), whether Git marks it stale.
-worktrees() {
-  local field path='' branch='' stale=''
-  while IFS= read -r -d '' field; do
-    case "$field" in
-      'worktree '*) path=${field#worktree } ;;
-      'branch refs/heads/'*) branch=${field#branch refs/heads/} ;;
-      prunable*) stale=yes ;;
-      '')
-        case "$path" in
-          ''|*"$SEP"*|*$'\n'*|*$'\r'*) ;; # not representable in the picker
-          *) printf '%s%s%s%s%s\n' "$path" "$SEP" "$branch" "$SEP" "$stale" ;;
-        esac
-        path='' branch='' stale=''
-        ;;
-    esac
-  done < <(git -C "$1" worktree list --porcelain -z 2>/dev/null)
-}
-
-valid_task() {
-  [[ $1 =~ ^[a-z0-9]+(-[a-z0-9]+)*$ && ${#1} -le 48 ]]
-}
-
-# Only give launcher-managed checkouts the short label. Other Git worktrees
-# can have the same basename; key those Rex sessions by their checkout path.
-task_label() {
-  local project=$1 repo=$2 path=$3 branch=$4 slug digest
-  slug=${branch#task/}
-  if [[ "$branch" = task/* && "$path" = "$repo.worktrees/$slug" ]] && valid_task "$slug"; then
-    printf '%s--%s\n' "$project" "$slug"
-  else
-    digest=$(printf '%s' "$path" | git -C "$repo" hash-object --stdin) || return 1
-    printf '%s--wt--%.12s\n' "$project" "$digest"
-  fi
-}
-
-# Visible label, kind, Rex session label, directory, layout, Rex host,
-# preview description, saved project name and repository root.
-menu_row() {
-  local field
-  for field; do
-    case "$field" in *"$SEP"*|*$'\n'*|*$'\r'*) return 0 ;; esac
-  done
-  local IFS=$SEP
-  printf '%s\n' "$*"
-}
+. "$DOTFILES/lib/rex-worktree.sh"
 
 list_projects() {
   local project path preset host repo checkout branch stale label
@@ -84,6 +37,7 @@ list_projects() {
     [ -n "$project" ] || continue
     if [ -n "$host" ]; then
       menu_row "$project  @$host" project "$project" "${path:-~}" "${preset:-shell}" "$host" 'Remote project (Rex only)' "$project" ''
+      menu_row "$project  /  Tasks…  @$host" remote_tasks '' "${path:-~}" task "$host" 'Browse or create worktrees on the remote host' "$project" ''
       continue
     fi
     path=$(expand_home "$path")
@@ -100,11 +54,163 @@ list_projects() {
 }
 
 pick() {
-  list_projects |
-    fzf --delimiter="$SEP" --with-nth=1 --reverse --no-multi --no-sort \
-      --expect=alt-enter --prompt '⚡ project> ' --border-label ' rex projects ' \
-      --header 'Enter: Rex · Alt-Enter: Rex + Zed (local)' \
-      --preview "printf '%s\\n\\n%s\\n' {7} {4}" --preview-window 'down,2,wrap'
+  list_projects | pick_rows 'Projects'
+}
+
+picker_sessions() (
+  local rows=$1 directory host server index=0
+  directory=$(mktemp -d) || return
+  trap 'rm -rf "$directory"' EXIT
+  while IFS= read -r host; do
+    (
+      if [ -n "$host" ]; then
+        server=$(fast_server "$host" 1s)
+        [ -n "$server" ] || exit 0
+        rex -S "$server" --timeout 1s --autostart=false session ls --json
+      else
+        rex --timeout 1s --autostart=false session ls --json
+      fi | jq -r --arg host "$host" '
+        (.sessions // .)[] | select(.label != null)
+        | [$host, .label] | join("\u001f")' >"$directory/$index"
+    ) 2>/dev/null &
+    index=$((index + 1))
+  done < <(printf '\n'; printf '%s\n' "$rows" | awk -F "$SEP" 'length($6) {print $6}' | sort -u)
+  wait
+  cat "$directory/"*
+)
+
+style_picker_rows() {
+  local display kind label path layout host description project repo title detail glyph accent scope light rows sessions
+  rows=$(cat)
+  [ -n "$rows" ] || return 0
+  sessions=$(picker_sessions "$rows")
+  while IFS=$SEP read -r display kind label path layout host description project repo; do
+    scope=LOCAL
+    accent='166;227;161'
+    if [ -n "$host" ]; then scope=SSH; accent='137;180;250'; fi
+    case "$kind" in
+      project) glyph='◆'; title=$project; detail=$layout ;;
+      worktree)
+        glyph='⑂'
+        title="  ${display#"$project  /  "}"
+        if [ -n "$host" ]; then title=${title%"  @$host"}; fi
+        detail=$project
+        ;;
+      remote_tasks) glyph='↳'; title='  Task worktrees…'; detail=$project ;;
+      new) glyph='+'; title='  New task…'; detail=$project ;;
+      *) glyph='·'; title=$display; detail=$description ;;
+    esac
+    light=' '
+    case "$kind" in
+      project|worktree)
+        light=$'\033[38;2;108;112;134m○\033[0m'
+        if [[ $'\n'$sessions$'\n' == *$'\n'"$host$SEP$label"$'\n'* ]]; then
+          light=$'\033[38;2;166;227;161m●\033[0m'
+        fi
+        ;;
+    esac
+    if [ -n "$host" ]; then detail="$detail · @$host"; fi
+    printf -v title '%s%*s' "$title" "$(( ${#title} < 28 ? 28 - ${#title} : 0 ))" ''
+    printf -v display ' %s \033[38;2;180;190;254m%s\033[0m  %s \033[38;2;%sm%-5s\033[0m  \033[38;2;147;153;178m%s\033[0m' \
+      "$light" "$glyph" "$title" "$accent" "$scope" "$detail"
+    menu_row "$display" "$kind" "$label" "$path" "$layout" "$host" "$description" "$project" "$repo"
+  done <<<"$rows"
+}
+
+pick_rows() {
+  local title=${1:-Projects} header preview
+  header=$'Enter  open   Alt-Enter  + Zed (local)\nCtrl-/  details   Esc  cancel'
+  if [ "${2:-}" = remote ]; then
+    header=$'Enter  open on remote host\nCtrl-/  details   Esc  cancel'
+  fi
+  preview='
+    host={6}
+    printf "\033[38;2;180;190;254mPROJECT\033[0m  %s\n" {8}
+    printf "\033[38;2;180;190;254mHOST\033[0m     %s\n" "${host:-local machine}"
+    printf "\033[38;2;180;190;254mLAYOUT\033[0m   %s\n" {5}
+    printf "\033[38;2;180;190;254mPATH\033[0m     %s\n" {4}
+    printf "\n\033[38;2;147;153;178m%s\033[0m\n" {7}
+  '
+  style_picker_rows |
+    FZF_DEFAULT_OPTS='' FZF_DEFAULT_OPTS_FILE='' fzf \
+      --ansi --delimiter="$SEP" --with-nth=1 --layout=reverse --no-multi --no-sort \
+      --height=100% --margin=0 --padding=1,2 --border=rounded \
+      --border-label " Rex / $title " --border-label-pos=3 \
+      --prompt '  › ' --pointer '›' --gutter=' ' --info=inline-right --highlight-line --no-scrollbar \
+      --color 'bg:#15141c,fg:#cdd6f4,bg+:#313244,fg+:#cdd6f4,hl:#f9e2af,hl+:#f9e2af,pointer:#cba6f7,prompt:#cba6f7,header:#9399b2,info:#6c7086,border:#45475a,label:#b4befe,spinner:#94e2d5,preview-bg:#15141c,preview-fg:#cdd6f4' \
+      --expect=alt-enter --header "$header" --bind 'ctrl-/:toggle-preview' \
+      --preview "$preview" --preview-label ' Details ' \
+      --preview-window 'right,38%,border-left,wrap,<45(down,6,border-top,wrap)'
+}
+
+REMOTE_HOST=''
+REMOTE_SSH=()
+
+resolve_remote() {
+  local host=$1 target destination port
+  [ "$REMOTE_HOST" != "$host" ] || return 0
+  command -v ssh >/dev/null 2>&1 || fail "'ssh' is required for remote worktrees"
+  target=$(rex hosts list --json | jq -er --arg host "$host" '
+    [.hosts[] | select(.host.label == $host) | .host.endpoints[]
+      | select(startswith("ssh://"))][0]
+    | capture("^ssh://(?<destination>(?:[A-Za-z0-9_.-]+@)?(?:\\[[0-9A-Fa-f:]+\\]|[A-Za-z0-9_][A-Za-z0-9_.-]*))(?::(?<port>[0-9]+))?/?$")
+    | [.destination, (.port // "")] | join("\u001f")') || fail "host '$host' needs a supported ssh:// endpoint in Rex"
+  IFS=$SEP read -r destination port <<<"$target"
+  REMOTE_SSH=(-T -o BatchMode=yes -o ConnectTimeout=8)
+  if [ -n "$port" ]; then REMOTE_SSH+=(-p "$port"); fi
+  REMOTE_SSH+=(-- "$destination")
+  REMOTE_HOST=$host
+}
+
+remote_worktree() {
+  local command='bash -s --' argument
+  for argument; do
+    command+=" '${argument//\'/\'\\\'\'}'"
+  done
+  ssh "${REMOTE_SSH[@]}" "$command" < "$DOTFILES/lib/rex-worktree.sh"
+}
+
+find_remote_task() {
+  local want=$1 project path preset host rows line
+  while IFS='|' read -r project path preset host; do
+    [ -n "$host" ] && [ -n "$project" ] || continue
+    case "$want" in "$project"--*) ;; *) continue ;; esac
+    resolve_remote "$host"
+    rows=$(remote_worktree list "${path:-~}" "$project" "$host") || return 1
+    line=$(printf '%s\n' "$rows" | REQ="$want" awk -F "$SEP" '$3 == ENVIRON["REQ"] { print; exit }')
+    if [ -n "$line" ]; then printf '%s\n' "$line"; return 0; fi
+  done < <(strip "$PROJECTS_FILE" "$LOCAL_PROJECTS_FILE")
+  return 1
+}
+
+choose_remote_task() {
+  local project=$1 repo=$2 slug plan state detail label reply base result
+  printf 'Task name for %s @%s (e.g. feature): ' "$project" "$HOST" >&2
+  IFS= read -r slug || return 1
+  [ -n "$slug" ] || return 1
+  valid_task "$slug" || fail 'use 1–48 lowercase letters/numbers separated by single hyphens'
+  plan=$(remote_worktree plan "$repo" "$project" "$HOST" "$slug") || fail 'could not inspect remote task'
+  IFS=$SEP read -r state detail label <<<"$plan"
+  case "$state" in
+    existing)
+      printf 'task/%s is already checked out at %s. Open it? [Y/n] ' "$slug" "$detail" >&2
+      IFS= read -r reply || return 1
+      case "$reply" in ''|[Yy]|[Yy][Ee][Ss]) ;; *) return 1 ;; esac
+      dir=$detail
+      name=$label
+      return 0
+      ;;
+    new)
+      printf 'Base for task/%s [%s]: ' "$slug" "$detail" >&2
+      IFS= read -r base || return 1
+      base=${base:-$detail}
+      ;;
+    reuse) base=''; say "Reopening existing branch task/$slug." ;;
+    *) fail 'invalid remote task response' ;;
+  esac
+  result=$(remote_worktree create "$repo" "$project" "$HOST" "$slug" "$base") || fail 'could not create remote task worktree'
+  IFS=$SEP read -r dir name <<<"$result"
+  [ -n "$dir" ] && [ -n "$name" ] || fail 'invalid remote worktree response'
 }
 
 # Update the selected directory/session by reference to main's local variables.
@@ -204,7 +310,7 @@ fast_server() {
     sed -n 's|.* -L \(.*\.sock\):[^ ]*server\.sock -- .*|\1|p' | head -1)
   [ -n "$sock" ] && [ -S "$sock" ] || return 0
   addr="unix://${sock// /%20}"
-  rex -S "$addr" --timeout 3s whoami >/dev/null 2>&1 && printf '%s\n' "$addr"
+  rex -S "$addr" --timeout "${2:-3s}" whoami >/dev/null 2>&1 && printf '%s\n' "$addr"
 }
 
 # Progress goes to stderr, so it shows in the popup (stdout carries results).
@@ -255,7 +361,7 @@ switch_to() {
 }
 
 main() {
-  local selected line kind name dir layout project repo sid client key common checkout_common open_editor=no
+  local selected line kind name dir layout project repo sid client key common checkout_common rows open_editor=no
   if [ "${1:-}" = --zed ]; then
     open_editor=yes
     shift
@@ -263,18 +369,34 @@ main() {
   if [ "$#" -gt 1 ]; then fail 'usage: rex-project [--zed] [NAME]'; fi
   if [ "$#" -eq 1 ]; then
     line=$(list_projects | REQ="$1" awk -F "$SEP" '$3 != "" && $3 == ENVIRON["REQ"] { print; exit }')
+    if [ -z "$line" ]; then line=$(find_remote_task "$1") || fail "could not find remote task '$1'"; fi
     [ -n "$line" ] || fail "no project or worktree session named '$1'"
   else
     command -v fzf >/dev/null || fail "'fzf' is required"
-    selected=$(pick) || return 0
+    selected=$(pick) || return 130
     key=${selected%%$'\n'*}
     line=${selected#*$'\n'}
     if [ "$key" = alt-enter ]; then open_editor=yes; fi
   fi
-  [ -n "$line" ] || return 0
+  [ -n "$line" ] || return 130
   IFS=$SEP read -r _ kind name dir layout HOST _ project repo <<<"$line"
+  if [ -n "$HOST" ] && [ "$kind" != project ]; then resolve_remote "$HOST"; fi
+  if [ "$kind" = remote_tasks ]; then
+    say "Loading worktrees on $HOST..."
+    rows=$(remote_worktree list "$dir" "$project" "$HOST") || fail "could not list worktrees on $HOST"
+    selected=$(printf '%s\n' "$rows" | pick_rows "$project · @$HOST" remote) || return 130
+    key=${selected%%$'\n'*}
+    line=${selected#*$'\n'}
+    [ -n "$line" ] || return 130
+    if [ "$key" = alt-enter ]; then open_editor=yes; fi
+    IFS=$SEP read -r _ kind name dir layout HOST _ project repo <<<"$line"
+  fi
   if [ "$kind" = new ]; then
-    choose_new_task "$project" "$repo" || return 0
+    if [ -n "$HOST" ]; then
+      choose_remote_task "$project" "$repo" || return 130
+    else
+      choose_new_task "$project" "$repo" || return 130
+    fi
   fi
   if [ -z "$HOST" ]; then
     [ -d "$dir" ] || fail "folder no longer exists: $dir"
@@ -285,6 +407,8 @@ main() {
       checkout_common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || fail "cannot open worktree: $dir"
       [ "$common" = "$checkout_common" ] || fail "folder is no longer a worktree of $repo: $dir"
     fi
+  elif [ "$kind" != project ]; then
+    remote_worktree validate "$dir" "$project" "$HOST" '' "$repo" || fail 'remote worktree is no longer valid'
   fi
 
   SESSION_TMP=$(mktemp -d) || fail 'could not create a temporary folder'

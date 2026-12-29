@@ -223,6 +223,26 @@ In Rex, **Ctrl-b t** lists saved projects and their local Git worktrees. Use
 Remote projects still open in Rex only. For repeatable launches, use
 `rex-project NAME` or `rex-project --zed NAME` (for example, `luffy--feature`).
 
+The picker uses the Rex palette, indented task rows, and **LOCAL** / **SSH**
+badges. Its details pane shows the project, host, layout, and checkout path;
+it sits beside the list in wide popups and below it in narrower ones. Press
+**Ctrl-/** to toggle details or **Esc** to cancel.
+
+For a remote Git project, select its **Tasks…** entry (for example,
+**devpod / Tasks… @devpod**). This opens a second picker with worktrees on
+that host and **+ New task…**. Remote discovery only runs when you open this
+submenu, so an offline devpod does not slow down the local project picker.
+Git commands run over SSH using the project's host entry from `rex hosts`;
+the host needs an `ssh://` endpoint, Bash, Git, and working non-interactive SSH
+authentication. The helper is streamed over SSH; dotfiles need not be installed
+on the devpod. SSH uses your normal configuration, including proxy settings.
+
+Remote tasks use the same `task/<name>` branches and sibling worktree layout,
+but the checkout and both task shells live on the devpod. Reopen a remote task
+from the submenu or directly with `rex-project devpod--feature`. Existing
+branches are never reset, and untracked configuration is not copied. Alt-Enter
+and `--zed` remain local-editor actions and do not open remote paths in local Zed.
+
 Select **+ New task…** under a local Git project, then enter a name such as
 `feature` and confirm the Git base shown. The launcher checks out
 `task/feature` in a sibling folder such as
@@ -234,6 +254,7 @@ Rex session. An existing task branch is reused, never reset.
 When you're done, close the task's Rex session and Zed workspace before removing
 its worktree with `git worktree remove PATH` from the project. Git refuses normal
 removal if the worktree has local changes; removing it does not delete the branch.
+For remote tasks, run the removal command on the devpod, not on your Mac.
 
 ## Zed manual code review
 

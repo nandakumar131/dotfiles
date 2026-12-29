@@ -250,11 +250,6 @@ if [[ -n ${REX_BLOCK:-} ]]; then
 	zle -N _rex_clear_screen
 	bindkey '^L' _rex_clear_screen
 
-	# Tell Rex when a long command finishes (OSC 7501 "done"/"error"): it marks the
-	# tab/session and can raise a system notification when you are looking elsewhere.
-	# REX_NOTIFY_AFTER=<seconds> sets the threshold (default 30; 0 turns this off).
-	# Interactive programs are skipped (REX_NOTIFY_SKIP); agents report themselves
-	# with bin/rex-status from their hooks.
 	zmodload zsh/datetime
 	typeset -g REX_NOTIFY_SKIP=" nvim vim vi less man more ssh mosh top htop btop watch tail fzf lazygit tig claude codex opencode rex sesh sleep "
 	typeset -gi _rex_cmd_start=0

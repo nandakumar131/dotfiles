@@ -61,6 +61,7 @@ rex.bind(p("z"), "pane.zoom")
 rex.bind(p("x"), "client.close")              -- kill pane
 rex.bind(p("shift+7"), "client.tab.close")    -- & kill window
 rex.bind(p("s"), "session.switch")            -- session/window tree -> picker
+rex.bind("cmd+o", "pane.view_activity")
 rex.bind(p("["), "pane.copy_mode.enter")      -- copy mode (vi keys by default)
 -- <prefix> 1..9: jump to window. Check `rex actions -C <client>` if the index
 -- turns out to be 0-based on your build and shift these by one.
@@ -83,10 +84,15 @@ local REX = '"$(command -v rex || echo "' .. HOME
 -- command exits. Rex doesn't expose a pane's cwd, so zshrc records it per pane
 -- in ~/.cache/rex/cwd.<block id> and the popup cds there first.
 -- `origin` is the pane the popup was opened from (ctx.block_id).
-local function popup(cmd, bounds, origin)
+local function popup(cmd, bounds, origin, restore_on_success)
   if origin then
     local id = tostring(origin):gsub("^block:", "")
     cmd = 'cd "$(cat "$HOME/.cache/rex/cwd.' .. id .. '" 2>/dev/null)" 2>/dev/null; ' .. cmd
+    local restore = REX .. ' focus "' .. origin .. '" >/dev/null 2>&1'
+    if restore_on_success == false then
+      restore = 'if [ "$?" -ne 0 ]; then ' .. restore .. '; fi'
+    end
+    cmd = "trap '" .. restore .. "' EXIT; " .. cmd
   end
   rex.session.new_layer{
     bounds = bounds or { 0.05, 0.075, 0.9, 0.85 },
@@ -109,7 +115,7 @@ end)
 -- session per project or local Git worktree. Enter opens Rex; Alt-Enter
 -- also opens the selected local folder in Zed (see bin/rex-project).
 rex.bind(p("t"), function(ctx)
-  popup(HOME .. "/.dotfiles/bin/rex-project", { 0.12, 0.2, 0.76, 0.6 })
+  popup(HOME .. "/.dotfiles/bin/rex-project", { 0.1, 0.14, 0.8, 0.72 }, ctx.block_id, false)
   return true
 end)
 

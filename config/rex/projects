@@ -1,5 +1,5 @@
 # Rex project list: "name|directory|layout"  (layouts are in config/rex/layouts)
-# The picker (prefix+t) also discovers worktrees for local Git projects below.
+# The picker (prefix+t) discovers local worktrees and offers Tasks… for remote Git projects.
 # Machine-local entries can go in ~/.config/rex/projects.local.
 # Lines starting with # are ignored.
 
