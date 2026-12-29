@@ -1,0 +1,48 @@
+{
+  "agent": {
+    "default_model": {
+      "provider": "ollama",
+      "model": "qwen3.8:27b",
+      "enable_thinking": true,
+      "effort": "xhigh"
+    },
+    "favorite_models": [],
+    "model_parameters": []
+  },
+  "languages": {
+    "Java": {
+      "enable_language_server": true
+    }
+  },
+  "lsp": {
+    "jdtls": {
+      "settings": {
+        "java_home": "~/.sdkman/candidates/java/25.0.4-tem",
+        "jdk_auto_download": false,
+        "lombok_support": true
+      }
+    }
+  },
+  "telemetry": {
+    "diagnostics": false,
+    "metrics": false,
+    "anthropic_retention": false
+  },
+  "vim_mode": true,
+  "base_keymap": "JetBrains",
+  "ui_font_size": 16,
+  "buffer_font_size": 15,
+  "theme": {
+    "mode": "system",
+    "light": "One Light",
+    "dark": "Ayu Dark"
+  },
+  "diff_view_style": "split",
+  "minimum_split_diff_width": 110,
+  "git": {
+    "show_stage_restore_buttons": false,
+    "inline_blame": {
+      "enabled": false
+    }
+  }
+}

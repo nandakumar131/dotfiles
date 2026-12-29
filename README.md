@@ -236,6 +236,20 @@ When you're done, close the task's Rex session and Zed workspace before removing
 its worktree with `git worktree remove PATH` from the project. Git refuses normal
 removal if the worktree has local changes; removing it does not delete the branch.
 
+## Zed manual code review
+
+`config/zed/settings.json` and `config/zed/keymap.json` are linked into
+`~/.config/zed/` when Zed is installed. Edit the repo copies to keep changes in
+Git. Run `./relink.sh` to set up the links after cloning or installing Zed.
+
+- **Ctrl-Option-B**: choose a base branch to review the task against.
+- **Ctrl-Option-D**: view working changes relative to `HEAD`.
+- **`]c` / `[c`** in Vim normal mode: jump to the next or previous diff hunk.
+
+Diffs use side-by-side panes when there is room and fall back to unified diffs
+in narrower windows. The settings also preserve the Java language server’s
+SDKMAN JDK pin; if a machine uses a different JDK, adjust `java_home` there.
+
 ## Cheatsheet
 
 `lib/docs/cheatsheet.md` lists every custom shortcut, alias and keybinding, with

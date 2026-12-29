@@ -34,7 +34,7 @@ data:
 	@echo "==> toml / json"
 	@python3 -I -c 'import glob, json, tomllib; \
 	[tomllib.load(open(f, "rb")) for f in glob.glob("config/**/*.toml", recursive=True)]; \
-	json.load(open("config/karabiner/karabiner.json"))'
+	[json.load(open(f)) for f in ("config/karabiner/karabiner.json", "config/zed/settings.json", "config/zed/keymap.json")]'
 
 # The popup renders its rows from the markdown: make sure that still works and
 # that every table row has exactly 4 columns.
