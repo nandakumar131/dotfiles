@@ -46,6 +46,30 @@ To hide a section, add `<!-- disabled -->` to its `##` heading.
 | Prefix d | Detach | tmux | builtin |
 | Prefix ? | List all tmux bindings | tmux | builtin |
 
+## Rex  `config/rex/init.lua`
+
+| Keys | Action | Tool | Origin |
+|---|---|---|---|
+| Prefix Ctrl-b | Send a literal Ctrl-b | rex | custom |
+| Prefix \ / - | Split side by side / stacked | rex | custom |
+| Prefix h / j / k / l | Focus pane (no Neovim passthrough: use Ctrl-w in Neovim) | rex | custom |
+| Prefix H / J / K / L | Resize pane by 5 | rex | custom |
+| Prefix R | Resize mode: h / j / k / l resize, `=` balance, Esc / Enter exit | rex | custom |
+| Prefix g | lazygit popup | rex | custom |
+| Prefix t | Project picker: Enter opens in Rex, Alt-Enter also opens in Zed (local) | rex + rex-project | custom |
+| Prefix / | Cheatsheet popup | rex | custom |
+| Prefix Space | Launcher: pick a saved command and run it | launcher | custom |
+| Prefix ? | Show the keys that can follow the prefix | rex | custom |
+| Ctrl-Shift-O | Hint mode: label URLs, tickets, incidents, PRs; type a label to open, capitals to copy | rex-hint | custom |
+| Prefix c | New window (tab) | rex | custom |
+| Prefix n / p | Next / previous window | rex | custom |
+| Prefix 1..9 | Jump to window | rex | custom |
+| Prefix , / $ | Rename window / session | rex | custom |
+| Prefix z | Zoom/unzoom pane | rex | custom |
+| Prefix x / & | Kill pane / window | rex | custom |
+| Prefix s | Session switcher | rex | custom |
+| Prefix [ | Copy mode (vi keys) | rex | custom |
+
 ## Zsh line editing  `config/zsh/zshrc`
 
 | Keys | Action | Tool | Origin |
