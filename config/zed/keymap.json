@@ -1,9 +1,9 @@
 [
   {
-    "context": "Workspace",
+    "context": "Editor && vim_mode == normal",
     "bindings": {
-      "ctrl-alt-b": "git_panel::CompareAgainstBase",
-      "ctrl-alt-d": "git::DiffHead"
+      "\\ b": "git_panel::CompareAgainstBase",
+      "\\ d": "git::DiffHead"
     }
   },
   {

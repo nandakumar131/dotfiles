@@ -1,4 +1,15 @@
 {
+  "edit_predictions": {
+    "button": false
+  },
+  "collaboration_panel": {
+    "button": false
+  },
+  "terminal": {
+    "font_family": "Hack Nerd Font",
+    "font_size": 13.0
+  },
+  "icon_theme": "Catppuccin Mocha",
   "agent": {
     "default_model": {
       "provider": "ollama",
@@ -30,19 +41,54 @@
   },
   "vim_mode": true,
   "base_keymap": "JetBrains",
-  "ui_font_size": 16,
-  "buffer_font_size": 15,
-  "theme": {
-    "mode": "system",
-    "light": "One Light",
-    "dark": "Ayu Dark"
+  "scrollbar": {
+    "show": "never"
+  },
+  "project_panel": {
+    "dock": "left",
+    "scrollbar": {
+      "show": "never"
+    }
+  },
+  "title_bar": {
+    "show_sign_in": false
+  },
+  "ui_font_size": 13,
+  "buffer_font_size": 13,
+  "theme": "Catppuccin Mocha",
+  "theme_overrides": {
+    "Catppuccin Mocha": {
+      // One background everywhere, so no area stands out from another.
+      "background": "#15141C",
+      "editor.background": "#15141C",
+      "editor.gutter.background": "#15141C",
+      "editor.subheader.background": "#15141C",
+      "panel.background": "#15141C",
+      "surface.background": "#15141C",
+      "elevated_surface.background": "#15141C",
+      "title_bar.background": "#15141C",
+      "title_bar.inactive_background": "#15141C",
+      "tab_bar.background": "#15141C",
+      "tab.active_background": "#15141C",
+      "tab.inactive_background": "#15141C",
+      "toolbar.background": "#15141C",
+      "status_bar.background": "#15141C",
+      "terminal.background": "#15141C",
+      "scrollbar.track.background": "#15141C",
+      "scrollbar.track.border": "#15141C",
+      // No visible dividers between areas.
+      "border": "#15141C",
+      "border.variant": "#15141C",
+      "border.transparent": "#15141C",
+      "pane.focused_border": "#15141C",
+    }
   },
   "diff_view_style": "split",
   "minimum_split_diff_width": 110,
   "git": {
     "show_stage_restore_buttons": false,
     "inline_blame": {
-      "enabled": false
+      "enabled": true
     }
   }
 }
