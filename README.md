@@ -220,8 +220,7 @@ wait for EOF.
 
 In Rex, **Ctrl-b t** lists saved projects and their local Git worktrees. Use
 **Enter** to open Rex only or **Alt-Enter** to open Rex and the same folder in Zed.
-The launcher explicitly requests Zed's separate-window behavior without changing
-its default for other launches. Remote projects still open in Rex only. For repeatable launches, use
+Remote projects still open in Rex only. For repeatable launches, use
 `rex-project NAME` or `rex-project --zed NAME` (for example, `luffy--feature`).
 
 Select **+ New task…** under a local Git project, then enter a name such as
