@@ -13,4 +13,5 @@ shell||
 dev|repo-brief
 workspace|lookout|
 agent|claude --continue|right:40:
+task||right:40:
 review|lazygit|right:40:

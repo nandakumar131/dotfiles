@@ -2,8 +2,9 @@
 # rex-project: fuzzy-pick a project and jump to its Rex session, creating it
 # with a saved layout when it does not exist yet (the tmux `sesh` equivalent).
 #
-#   rex-project              pick interactively (prefix+t in config/rex/init.lua)
-#   rex-project NAME         open/switch to the saved project NAME
+#   rex-project                pick interactively (prefix+t in config/rex/init.lua)
+#   rex-project [--zed] NAME   open a saved project or worktree session by label
+#   In the picker: Enter = Rex; Alt-Enter = Rex + Zed (local folders only).
 #
 # Projects:  config/rex/projects (+ ~/.config/rex/projects.local). A project can
 #            name a host from `rex hosts` (e.g. devpod); its session then lives
@@ -16,6 +17,8 @@ DOTFILES=${DOTFILES_DIR:-$HOME/.dotfiles}
 PROJECTS_FILE=$DOTFILES/config/rex/projects
 LOCAL_PROJECTS_FILE=$HOME/.config/rex/projects.local
 LAYOUTS_FILE=$DOTFILES/config/rex/layouts
+# Unlike whitespace in IFS, this separator preserves empty fields (e.g. host).
+SEP=$'\x1f'
 
 # Popups and other minimal environments may not have rex on PATH.
 command -v rex >/dev/null 2>&1 ||
@@ -24,34 +27,146 @@ command -v rex >/dev/null 2>&1 ||
 fail() { echo "$PROGRAM_NAME: $*" >&2; sleep 4; exit 1; }
 for tool in rex jq fzf; do command -v "$tool" >/dev/null 2>&1 || fail "'$tool' is required"; done
 
-expand_home() { case "$1" in "~"|"~/"*) printf '%s\n' "$HOME${1#\~}" ;; *) printf '%s\n' "$1" ;; esac; }
+expand_home() { case "$1" in \~|\~/*) printf '%s\n' "$HOME${1#\~}" ;; *) printf '%s\n' "$1" ;; esac; }
 strip() { grep -hEv '^[[:space:]]*(#|$)' "$@" 2>/dev/null; }
 
-# name<TAB>dir<TAB>layout<TAB>host, for each configured project. Local projects
-# are hidden when their directory is missing; a remote project's directory is a
-# path on that host (absolute, or ~ / empty for its home) and is not checked.
+# Read Git's NUL-delimited records without evaluating path or branch text.
+# Fields: path, short branch (empty when detached), whether Git marks it stale.
+worktrees() {
+  local field path='' branch='' stale=''
+  while IFS= read -r -d '' field; do
+    case "$field" in
+      'worktree '*) path=${field#worktree } ;;
+      'branch refs/heads/'*) branch=${field#branch refs/heads/} ;;
+      prunable*) stale=yes ;;
+      '')
+        case "$path" in
+          ''|*"$SEP"*|*$'\n'*|*$'\r'*) ;; # not representable in the picker
+          *) printf '%s%s%s%s%s\n' "$path" "$SEP" "$branch" "$SEP" "$stale" ;;
+        esac
+        path='' branch='' stale=''
+        ;;
+    esac
+  done < <(git -C "$1" worktree list --porcelain -z 2>/dev/null)
+}
+
+valid_task() {
+  [[ $1 =~ ^[a-z0-9]+(-[a-z0-9]+)*$ && ${#1} -le 48 ]]
+}
+
+# Only give launcher-managed checkouts the short label. Other Git worktrees
+# can have the same basename; key those Rex sessions by their checkout path.
+task_label() {
+  local project=$1 repo=$2 path=$3 branch=$4 slug digest
+  slug=${branch#task/}
+  if [[ "$branch" = task/* && "$path" = "$repo.worktrees/$slug" ]] && valid_task "$slug"; then
+    printf '%s--%s\n' "$project" "$slug"
+  else
+    digest=$(printf '%s' "$path" | git -C "$repo" hash-object --stdin) || return 1
+    printf '%s--wt--%.12s\n' "$project" "$digest"
+  fi
+}
+
+# Visible label, kind, Rex session label, directory, layout, Rex host,
+# preview description, saved project name and repository root.
+menu_row() {
+  local field
+  for field; do
+    case "$field" in *"$SEP"*|*$'\n'*|*$'\r'*) return 0 ;; esac
+  done
+  local IFS=$SEP
+  printf '%s\n' "$*"
+}
+
 list_projects() {
-  local name dir layout host
-  while IFS='|' read -r name dir layout host; do
-    [ -n "$name" ] || continue
-    if [ -z "$host" ]; then
-      dir=$(expand_home "$dir")
-      [ -d "$dir" ] || continue
+  local project path preset host repo checkout branch stale label
+  while IFS='|' read -r project path preset host; do
+    [ -n "$project" ] || continue
+    if [ -n "$host" ]; then
+      menu_row "$project  @$host" project "$project" "${path:-~}" "${preset:-shell}" "$host" 'Remote project (Rex only)' "$project" ''
+      continue
     fi
-    printf '%s\t%s\t%s\t%s\n' "$name" "${dir:-~}" "${layout:-shell}" "$host"
+    path=$(expand_home "$path")
+    [ -d "$path" ] || continue
+    menu_row "$project" project "$project" "$path" "${preset:-shell}" '' 'Saved project' "$project" ''
+    repo=$(git -C "$path" rev-parse --show-toplevel 2>/dev/null) || continue
+    while IFS=$SEP read -r checkout branch stale; do
+      [ "$checkout" != "$repo" ] && [ -z "$stale" ] && [ -d "$checkout" ] || continue
+      label=$(task_label "$project" "$repo" "$checkout" "$branch") || continue
+      menu_row "$project  /  ${branch:-${checkout##*/} (detached)}" worktree "$label" "$checkout" task '' "${branch:-Detached HEAD}" "$project" "$repo"
+    done < <(worktrees "$repo")
+    menu_row "$project  /  + New task…" new '' "$repo" task '' 'Create or reopen a task worktree' "$project" "$repo"
   done < <(strip "$PROJECTS_FILE" "$LOCAL_PROJECTS_FILE")
 }
 
-# Each row is shown as aligned columns (name, @host, directory) built here, so
-# local and remote rows line up. The real fields ride along after the display
-# column, hidden from view, and are all that is printed on selection.
 pick() {
   list_projects |
-    awk -F'\t' '{ printf "%-18s %-10s %s\t%s\n", $1, ($4 != "" ? "@" $4 : ""), $2, $0 }' |
-    fzf --delimiter=$'\t' --with-nth=1 --reverse \
-      --prompt '⚡ project> ' --border-label ' rex projects ' \
-      --preview 'printf "layout: %s   host: %s\n" {4} {5}' --preview-window 'down,1' |
-    cut -f2-
+    fzf --delimiter="$SEP" --with-nth=1 --reverse --no-multi --no-sort \
+      --expect=alt-enter --prompt '⚡ project> ' --border-label ' rex projects ' \
+      --header 'Enter: Rex · Alt-Enter: Rex + Zed (local)' \
+      --preview "printf '%s\\n\\n%s\\n' {7} {4}" --preview-window 'down,2,wrap'
+}
+
+# Update the selected directory/session by reference to main's local variables.
+# New tasks always start from committed files; do not copy local env files.
+choose_new_task() {
+  local project=$1 repo=$2 slug branch checkout ref stale reply base default commit
+  printf 'Task name for %s (e.g. feature): ' "$project" >&2
+  IFS= read -r slug || return 1
+  [ -n "$slug" ] || return 1
+  valid_task "$slug" || fail 'use 1–48 lowercase letters/numbers separated by single hyphens'
+  branch=task/$slug
+
+  # Keep stdin attached to the popup for the confirmation prompt.
+  while IFS=$SEP read -r checkout ref stale <&3; do
+    [ "$ref" = "$branch" ] || continue
+    [ -z "$stale" ] && [ -d "$checkout" ] || fail "$branch has a missing worktree: $checkout (repair or prune it in Git first)"
+    printf '%s is already checked out at %s. Open it? [Y/n] ' "$branch" "$checkout" >&2
+    IFS= read -r reply || return 1
+    case "$reply" in ''|[Yy]|[Yy][Ee][Ss]) ;; *) return 1 ;; esac
+    name=$(task_label "$project" "$repo" "$checkout" "$branch") || fail 'could not label the worktree session'
+    dir=$checkout
+    return 0
+  done 3< <(worktrees "$repo")
+
+  dir=$repo.worktrees/$slug
+  [ ! -e "$dir" ] && [ ! -L "$dir" ] || fail "destination already exists: $dir"
+  if git -C "$repo" show-ref --verify --quiet "refs/heads/$branch"; then
+    # A task whose old worktree was removed can be checked out again without
+    # resetting the surviving branch or asking for an irrelevant new base.
+    say "Reopening existing branch $branch."
+    mkdir -p -- "${dir%/*}" && git -C "$repo" worktree add "$dir" "$branch" || fail 'could not check out task branch'
+  else
+    if git -C "$repo" show-ref --verify --quiet refs/heads/main; then
+      default=main
+    elif git -C "$repo" show-ref --verify --quiet refs/heads/master; then
+      default=master
+    else
+      default=$(git -C "$repo" symbolic-ref --quiet --short HEAD) || default=HEAD
+    fi
+    printf 'Base for %s [%s]: ' "$branch" "$default" >&2
+    IFS= read -r base || return 1
+    base=${base:-$default}
+    commit=$(git -C "$repo" rev-parse --verify --end-of-options "$base^{commit}" 2>/dev/null) || fail "not a valid base commit: $base"
+    mkdir -p -- "${dir%/*}" && git -C "$repo" worktree add -b "$branch" "$dir" "$commit" || fail 'could not create task worktree'
+  fi
+  name=$(task_label "$project" "$repo" "$dir" "$branch") || fail 'could not label the worktree session'
+}
+
+open_zed() {
+  local cli
+  if cli=$(command -v zed); then
+    :
+  elif [ -x /Applications/Zed.app/Contents/MacOS/cli ]; then
+    cli=/Applications/Zed.app/Contents/MacOS/cli
+  elif [ -x "$HOME/Applications/Zed.app/Contents/MacOS/cli" ]; then
+    cli=$HOME/Applications/Zed.app/Contents/MacOS/cli
+  else
+    fail 'Rex is open, but the Zed CLI was not found'
+  fi
+  # Choose the directory-open mode explicitly so Zed does not prompt for a
+  # global default or add this task's folder to an unrelated workspace.
+  "$cli" --classic "$1" || fail "Rex is open, but Zed could not open $1"
 }
 
 # The Rex app's client on the project's server (it is a separate client on each
@@ -114,8 +229,8 @@ create_session() {
 
   say "Creating session '$name'..."
   out=$(rx new "$name" "${cwd[@]+"${cwd[@]}"}" --json) || fail "could not create session '$name'"
-  sid=$(jq -r '.session_id' <<<"$out")
-  block=$(jq -r '.initial_windows[0].block_ids[0]' <<<"$out")
+  sid=$(jq -er '.session_id | strings | select(length > 0)' <<<"$out") || return 1
+  block=$(jq -er '.initial_windows[0].block_ids[0] | strings | select(length > 0)' <<<"$out") || return 1
   # Typing doesn't gate the next split, so it runs alongside the layout steps.
   type_into "$sid" "$block" "$first" & typing+=($!)
 
@@ -136,21 +251,44 @@ create_session() {
 # switch_to SESSION-ID APP-CLIENT-ID
 switch_to() {
   [ -n "$2" ] || fail "no Rex app client is connected${HOST:+ on $HOST}"
-  rx -C "$2" do session.select session_id="$1" >/dev/null || fail "could not switch to the session"
+  rx -C "$2" "do" session.select session_id="$1" >/dev/null || fail "could not switch to the session"
 }
 
 main() {
-  local line name dir layout sid client tmp
-  if [ $# -gt 0 ]; then
-    line=$(list_projects | awk -F'\t' -v n="$1" '$1 == n { print; exit }')
-    [ -n "$line" ] || fail "no project named '$1'"
-  else
-    line=$(pick)
+  local selected line kind name dir layout project repo sid client key common checkout_common open_editor=no
+  if [ "${1:-}" = --zed ]; then
+    open_editor=yes
+    shift
   fi
-  [ -n "$line" ] || exit 0
-  IFS=$'\t' read -r name dir layout HOST <<<"$line"
+  if [ "$#" -gt 1 ]; then fail 'usage: rex-project [--zed] [NAME]'; fi
+  if [ "$#" -eq 1 ]; then
+    line=$(list_projects | REQ="$1" awk -F "$SEP" '$3 != "" && $3 == ENVIRON["REQ"] { print; exit }')
+    [ -n "$line" ] || fail "no project or worktree session named '$1'"
+  else
+    command -v fzf >/dev/null || fail "'fzf' is required"
+    selected=$(pick) || return 0
+    key=${selected%%$'\n'*}
+    line=${selected#*$'\n'}
+    if [ "$key" = alt-enter ]; then open_editor=yes; fi
+  fi
+  [ -n "$line" ] || return 0
+  IFS=$SEP read -r _ kind name dir layout HOST _ project repo <<<"$line"
+  if [ "$kind" = new ]; then
+    choose_new_task "$project" "$repo" || return 0
+  fi
+  if [ -z "$HOST" ]; then
+    [ -d "$dir" ] || fail "folder no longer exists: $dir"
+    if [ "$kind" != project ]; then
+      # The worktree may have been removed while the picker was open.
+      [ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" = "$dir" ] || fail "not a worktree root: $dir"
+      common=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || fail "cannot open Git project: $repo"
+      checkout_common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || fail "cannot open worktree: $dir"
+      [ "$common" = "$checkout_common" ] || fail "folder is no longer a worktree of $repo: $dir"
+    fi
+  fi
 
-  tmp=$(mktemp -d) && trap "rm -rf '$tmp'" EXIT
+  SESSION_TMP=$(mktemp -d) || fail 'could not create a temporary folder'
+  trap 'rm -rf -- "$SESSION_TMP"' EXIT
   if [ -n "$HOST" ]; then
     SERVER=$(fast_server "$HOST")
     if [ -z "$SERVER" ]; then
@@ -160,17 +298,22 @@ main() {
   fi
   say "Opening '$name'${HOST:+ on $HOST}..."
   # Existing session and the app client are independent lookups: ask together.
-  rx session ls --json >"$tmp/sessions" 2>"$tmp/err" &
-  app_client >"$tmp/client" &
+  rx session ls --json >"$SESSION_TMP/sessions" 2>"$SESSION_TMP/err" &
+  app_client >"$SESSION_TMP/client" &
   wait
-  [ -s "$tmp/sessions" ] || fail "cannot reach ${HOST:-Rex}: $(head -1 "$tmp/err")"
+  [ -s "$SESSION_TMP/sessions" ] || fail "cannot reach ${HOST:-Rex}: $(head -1 "$SESSION_TMP/err")"
 
-  sid=$(jq -r --arg n "$name" '(.sessions // .)[] | select(.label == $n) | (.session_id // .id)' \
-    <"$tmp/sessions" | head -1)
-  client=$(<"$tmp/client")
-  [ -n "$sid" ] || sid=$(create_session "$name" "$dir" "$layout")
-  [ -n "$sid" ] || exit 1
+  sid=$(jq -r --arg n "$name" '(.sessions // .)[] | select(.label == $n) | (.session_id // .id // empty)' \
+    <"$SESSION_TMP/sessions" | head -1)
+  client=$(<"$SESSION_TMP/client")
+  [ -n "$client" ] || fail "no Rex app client is connected${HOST:+ on $HOST}"
+  if [ -z "$sid" ]; then
+    sid=$(create_session "$name" "$dir" "$layout") || fail "could not create the full Rex session '$name'"
+  fi
   switch_to "$sid" "$client"
+  if [ "$open_editor" = yes ] && [ -z "$HOST" ]; then
+    open_zed "$dir"
+  fi
 }
 
 main "$@"

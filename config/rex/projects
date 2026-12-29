@@ -1,7 +1,7 @@
 # Rex project list: "name|directory|layout"  (layouts are in config/rex/layouts)
-# These are the only projects the picker (prefix+t) shows. A machine-local list
-# that is not tracked can go in ~/.config/rex/projects.local. Lines starting with
-# # are ignored.
+# The picker (prefix+t) also discovers worktrees for local Git projects below.
+# Machine-local entries can go in ~/.config/rex/projects.local.
+# Lines starting with # are ignored.
 
 luffy|~/Codebase/luffy|dev
 dotfiles|~/.dotfiles|agent
