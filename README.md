@@ -216,6 +216,25 @@ is not a terminal, or with `--plain`, output is raw Markdown with no spinner. Pa
 `--no-stdin` from scripts or launchers whose stdin is open but empty, or luffy will
 wait for EOF.
 
+## Rex task worktrees
+
+In Rex, **Ctrl-b t** lists saved projects and their local Git worktrees. Use
+**Enter** to open Rex only or **Alt-Enter** to open Rex and the same folder in Zed.
+Remote projects still open in Rex only. For repeatable launches, use
+`rex-project NAME` or `rex-project --zed NAME` (for example, `luffy--feature`).
+
+Select **+ New task…** under a local Git project, then enter a name such as
+`feature` and confirm the Git base shown. The launcher checks out
+`task/feature` in a sibling folder such as
+`~/Codebase/luffy.worktrees/feature` without changing the main checkout.
+It opens a task session with two shells in that folder; it does not start an
+agent or copy untracked configuration. Reopening the task resumes the existing
+Rex session. An existing task branch is reused, never reset.
+
+When you're done, close the task's Rex session and Zed workspace before removing
+its worktree with `git worktree remove PATH` from the project. Git refuses normal
+removal if the worktree has local changes; removing it does not delete the branch.
+
 ## Cheatsheet
 
 `lib/docs/cheatsheet.md` lists every custom shortcut, alias and keybinding, with

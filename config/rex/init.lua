@@ -106,10 +106,10 @@ rex.bind(p("g"), function(ctx)
 end)
 
 -- <prefix> t : project picker (the `sesh` replacement). Opens or creates a
--- session per project with a saved layout; see bin/rex-project, and
--- config/rex/projects + config/rex/layouts to edit them.
+-- session per project or local Git worktree. Enter opens Rex; Alt-Enter
+-- also opens the selected local folder in Zed (see bin/rex-project).
 rex.bind(p("t"), function(ctx)
-  popup(HOME .. "/.dotfiles/bin/rex-project", { 0.25, 0.2, 0.5, 0.6 })
+  popup(HOME .. "/.dotfiles/bin/rex-project", { 0.12, 0.2, 0.76, 0.6 })
   return true
 end)
 
